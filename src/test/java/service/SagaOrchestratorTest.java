@@ -176,4 +176,22 @@ class SagaOrchestratorTest {
         verify(stepHandler1).processRollback(any(SagaEvent.class));
         org.junit.jupiter.api.Assertions.assertEquals(SagaState.STATUS_FAILED, state.getStatus());
     }
+
+    @Test
+    void failedEventStepAndDataArePersistedForResume() {
+        SagaState state = new SagaState("saga-type", Map.of("key", "request"));
+        state.setSagaId("saga-6");
+        state.setCurrentStep("NUTRITION");
+        when(repository.findById("saga-6")).thenReturn(Optional.of(state));
+        when(repository.tryLock("saga-6")).thenReturn(true);
+        doThrow(new IllegalStateException("crash")).when(stepHandler1).processRollback(any());
+
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class, () ->
+                orchestrator.handleEvent(new SagaEvent("saga-6", "NUTRITION", "FAILED", Map.of("key", "response"))));
+
+        org.junit.jupiter.api.Assertions.assertEquals(SagaState.STATUS_COMPENSATING, state.getStatus());
+        org.junit.jupiter.api.Assertions.assertEquals("NUTRITION", state.getCurrentStep());
+        org.junit.jupiter.api.Assertions.assertEquals(Map.of("key", "response"), state.getPayload());
+        verify(repository).unlock("saga-6");
+    }
 }

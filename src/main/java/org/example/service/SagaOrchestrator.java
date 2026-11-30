@@ -237,6 +237,10 @@ public class SagaOrchestrator {
 
             state.setStatus(SagaState.STATUS_COMPENSATING);
             state.setFailureReason(reason);
+            state.setCurrentStep(failedStep);
+            if (sagaEvent.getData() != null) {
+                state.setPayload(sagaEvent.getData());
+            }
             sagaStateRepository.save(state);
 
             rollbackFailedStep(failedStep, sagaEvent);
@@ -256,7 +260,7 @@ public class SagaOrchestrator {
             String message = objectMapper.writeValueAsString(event);
             
             armDeadline(sagaInstance);
-            runAfterCommit(() -> kafkaTemplate.send(topic, correlationId, message));
+            sendStepCommand(sagaInstance.getId(), topic, correlationId, message);
             
             log.info("Sent notification request - correlationId={}, topic={}, step={}",
                     correlationId, topic, SagaStep.SEND_NOTIFICATION);
@@ -326,7 +330,7 @@ public class SagaOrchestrator {
             String message = objectMapper.writeValueAsString(event);
             armDeadline(sagaInstance);
             sagaInstanceRepository.save(sagaInstance);
-            runAfterCommit(() -> kafkaTemplate.send(topic, correlationId, message));
+            sendStepCommand(sagaInstance.getId(), topic, correlationId, message);
             
             log.info("Sent cabinet create request - correlationId={}, topic={}, step={}",
                     correlationId, topic, SagaStep.CREATE_CABINET);
@@ -393,7 +397,7 @@ public class SagaOrchestrator {
             String message = objectMapper.writeValueAsString(event);
             armDeadline(sagaInstance);
             sagaInstanceRepository.save(sagaInstance);
-            runAfterCommit(() -> kafkaTemplate.send(topic, correlationId, message));
+            sendStepCommand(sagaInstance.getId(), topic, correlationId, message);
             
             log.info("Sent nutrition calculate request - correlationId={}, topic={}, step={}",
                     correlationId, topic, SagaStep.CALCULATE_NUTRITION);
@@ -708,6 +712,24 @@ public class SagaOrchestrator {
         TransactionTemplate template = new TransactionTemplate(transactionManager);
         template.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
         return template;
+    }
+
+    /**
+     * Publishes a forward step command after the surrounding transaction commits, so a rolled-back step
+     * transition never emits a command. Synchronous send errors go through the regular retry path.
+     */
+    private void sendStepCommand(UUID sagaId, String topic, String correlationId, String message) {
+        runAfterCommit(() -> {
+            try {
+                kafkaTemplate.send(topic, correlationId, message);
+            } catch (Exception e) {
+                log.error("Failed to send step command - correlationId={}, topic={}", correlationId, topic, e);
+                requiresNew().executeWithoutResult(status -> sagaInstanceRepository.findById(sagaId)
+                        .filter(SagaOrchestrator::isActive)
+                        .ifPresent(current -> handleFailure(current,
+                                "Failed to send to " + topic + ": " + e.getMessage())));
+            }
+        });
     }
 
     private static void runAfterCommit(Runnable action) {

@@ -272,6 +272,29 @@ class SagaTimeoutTest {
         }
     }
 
+    @Test
+    void synchronousForwardSendFailureIsRetried() {
+        SagaInstance saga = persist(SagaStatus.USER_CREATED, SagaStep.SEND_NOTIFICATION, Instant.now().plusSeconds(60));
+        AtomicInteger failures = new AtomicInteger(1);
+        doAnswer(i -> {
+            if (i.getArgument(0).equals("cabinet.create") && failures.getAndDecrement() > 0) {
+                throw new IllegalStateException("metadata timeout");
+            }
+            record(i.getArgument(0), i.getArgument(2));
+            return CompletableFuture.completedFuture(null);
+        }).when(kafkaTemplate).send(anyString(), anyString(), anyString());
+        NotificationResponseEvent success = new NotificationResponseEvent();
+        success.setCorrelationId(saga.getCorrelationId());
+        success.setSuccess(true);
+
+        orchestrator.handleNotificationResponse(success);
+
+        SagaInstance result = db.get(saga.getId());
+        assertEquals(1, result.getRetryCount());
+        assertEquals(SagaStep.CREATE_CABINET, result.getCurrentStep());
+        assertEquals(List.of("cabinet.create"), sentTopics);
+    }
+
     private SagaInstance persist(SagaStatus state, SagaStep step, Instant deadline) {
         SagaInstance saga = SagaInstance.builder()
                 .id(UUID.randomUUID())
