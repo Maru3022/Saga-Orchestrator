@@ -24,6 +24,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Deque;
 import java.util.EnumSet;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -238,8 +239,13 @@ public class SagaOrchestrator {
             state.setStatus(SagaState.STATUS_COMPENSATING);
             state.setFailureReason(reason);
             state.setCurrentStep(failedStep);
-            if (sagaEvent.getData() != null) {
-                state.setPayload(sagaEvent.getData());
+            if (sagaEvent.getData() != null && !sagaEvent.getData().isEmpty()) {
+                Map<String, Object> merged = new HashMap<>();
+                if (state.getPayload() != null) {
+                    merged.putAll(state.getPayload());
+                }
+                merged.putAll(sagaEvent.getData());
+                state.setPayload(merged);
             }
             sagaStateRepository.save(state);
 

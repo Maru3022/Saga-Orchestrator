@@ -179,7 +179,7 @@ class SagaOrchestratorTest {
 
     @Test
     void failedEventStepAndDataArePersistedForResume() {
-        SagaState state = new SagaState("saga-type", Map.of("key", "request"));
+        SagaState state = new SagaState("saga-type", Map.of("key", "request", "programId", "p-1"));
         state.setSagaId("saga-6");
         state.setCurrentStep("NUTRITION");
         when(repository.findById("saga-6")).thenReturn(Optional.of(state));
@@ -191,7 +191,7 @@ class SagaOrchestratorTest {
 
         org.junit.jupiter.api.Assertions.assertEquals(SagaState.STATUS_COMPENSATING, state.getStatus());
         org.junit.jupiter.api.Assertions.assertEquals("NUTRITION", state.getCurrentStep());
-        org.junit.jupiter.api.Assertions.assertEquals(Map.of("key", "response"), state.getPayload());
+        org.junit.jupiter.api.Assertions.assertEquals(Map.of("key", "response", "programId", "p-1"), state.getPayload());
         verify(repository).unlock("saga-6");
     }
 }
