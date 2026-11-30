@@ -38,7 +38,8 @@ class SagaOrchestratorTest {
         var objectMapper = mock(com.fasterxml.jackson.databind.ObjectMapper.class);
 
         orchestrator = new SagaOrchestrator(sagaInstanceRepository, repository, kafkaTemplate, objectMapper,
-            List.of(stepHandler1, stepHandler2), sagaTopicsProperties);
+            List.of(stepHandler1, stepHandler2), sagaTopicsProperties,
+            mock(org.springframework.transaction.PlatformTransactionManager.class));
     }
 
     @Test
@@ -94,11 +95,48 @@ class SagaOrchestratorTest {
         state.setStatus(SagaState.STATUS_IN_PROGRESS);
 
         when(repository.findById("saga-1")).thenReturn(Optional.of(state));
+        when(repository.tryLock("saga-1")).thenReturn(true);
 
         SagaEvent event = new SagaEvent("saga-1", "NUTRITION", "FAILED", Map.of("key", "value"));
         orchestrator.handleEvent(event);
 
+        var inOrder = inOrder(stepHandler2, stepHandler1);
+        inOrder.verify(stepHandler2).processRollback(any(SagaEvent.class));
+        inOrder.verify(stepHandler1).processRollback(any(SagaEvent.class));
+        org.junit.jupiter.api.Assertions.assertEquals(SagaState.STATUS_FAILED, state.getStatus());
+        verify(repository).unlock("saga-1");
+    }
+
+    @Test
+    void redisTimeoutRollsBackInReverseOrderOnce() {
+        SagaState state = new SagaState("saga-type", Map.of());
+        state.setSagaId("saga-2");
+        state.setCurrentStep("NUTRITION");
+        when(repository.findById("saga-2")).thenReturn(Optional.of(state));
+        when(repository.tryLock("saga-2")).thenReturn(true);
+
+        orchestrator.failAndRollback(state, "timeout");
+        orchestrator.failAndRollback(state, "timeout");
+
+        var inOrder = inOrder(stepHandler2, stepHandler1);
+        inOrder.verify(stepHandler2).processRollback(any(SagaEvent.class));
+        inOrder.verify(stepHandler1).processRollback(any(SagaEvent.class));
         verify(stepHandler2, times(1)).processRollback(any(SagaEvent.class));
-        verify(stepHandler1, times(1)).processRollback(any(SagaEvent.class));
+        org.junit.jupiter.api.Assertions.assertEquals(SagaState.STATUS_FAILED, state.getStatus());
+    }
+
+    @Test
+    void redisTimeoutSkippedWhenAnotherInstanceHoldsLock() {
+        SagaState state = new SagaState("saga-type", Map.of());
+        state.setSagaId("saga-3");
+        state.setCurrentStep("NUTRITION");
+        when(repository.findById("saga-3")).thenReturn(Optional.of(state));
+        when(repository.tryLock("saga-3")).thenReturn(false);
+
+        orchestrator.failAndRollback(state, "timeout");
+
+        verify(stepHandler1, never()).processRollback(any());
+        verify(stepHandler2, never()).processRollback(any());
+        org.junit.jupiter.api.Assertions.assertEquals(SagaState.STATUS_IN_PROGRESS, state.getStatus());
     }
 }

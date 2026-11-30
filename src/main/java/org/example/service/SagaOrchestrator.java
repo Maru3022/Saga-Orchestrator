@@ -8,15 +8,29 @@ import org.example.model.*;
 import org.example.repository.SagaInstanceRepository;
 import org.example.repository.SagaStateRepository;
 import org.example.service.handlers.StepHandler;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.Instant;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Deque;
+import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.TimeUnit;
 
 @Slf4j
 @Service
@@ -25,12 +39,43 @@ public class SagaOrchestrator {
 
     public static final String SAGA_TYPE = "CREATE_PROGRAM";
 
+    public static final String ACTION_CANCEL_NOTIFICATION = "CANCEL_NOTIFICATION";
+    public static final String ACTION_DELETE_CABINET = "DELETE_CABINET";
+    public static final String ACTION_DELETE_USER = "DELETE_USER";
+
+    public static final Set<SagaStatus> TERMINAL_STATES =
+            EnumSet.of(SagaStatus.COMPLETED, SagaStatus.COMPENSATED, SagaStatus.FAILED);
+    private static final Set<SagaStatus> INACTIVE_STATES =
+            EnumSet.of(SagaStatus.COMPLETED, SagaStatus.COMPENSATING, SagaStatus.COMPENSATED, SagaStatus.FAILED);
+
+    private static final List<SagaStep> FORWARD_STEPS =
+            List.of(SagaStep.SEND_NOTIFICATION, SagaStep.CREATE_CABINET, SagaStep.CALCULATE_NUTRITION);
+    private static final Map<SagaStep, String> COMPENSATION_ACTIONS = Map.of(
+            SagaStep.SEND_NOTIFICATION, ACTION_CANCEL_NOTIFICATION,
+            SagaStep.CREATE_CABINET, ACTION_DELETE_CABINET);
+
     private final SagaInstanceRepository sagaInstanceRepository;
     private final SagaStateRepository sagaStateRepository;
     private final KafkaTemplate<String, String> kafkaTemplate;
     private final ObjectMapper objectMapper;
     private final List<StepHandler> stepHandlers;
     private final SagaTopicsProperties topics;
+    private final PlatformTransactionManager transactionManager;
+
+    @Value("${saga.timeout-ms:120000}")
+    private long stepTimeoutMs = 120000;
+
+    @Value("${saga.compensation.lease-ms:60000}")
+    private long compensationLeaseMs = 60000;
+
+    @Value("${saga.compensation.retry-delay-ms:30000}")
+    private long compensationRetryDelayMs = 30000;
+
+    @Value("${saga.compensation.max-attempts:5}")
+    private int maxCompensationAttempts = 5;
+
+    @Value("${saga.kafka.send-timeout-ms:10000}")
+    private long kafkaSendTimeoutMs = 10000;
 
     @Transactional
     public void startSaga(UserCreatedEvent event) {
@@ -124,7 +169,7 @@ public class SagaOrchestrator {
                         sagaStateRepository.save(state);
                     });
         } else if ("FAILED".equals(sagaEvent.getStatus())) {
-            rollbackFailedStep(sagaEvent.getStepName(), sagaEvent);
+            compensateState(state, sagaEvent.getStepName(), sagaEvent, "Step failed: " + sagaEvent.getStepName());
         } else {
             log.warn("Unhandled saga event status - sagaId={}, status={}",
                     sagaEvent.getSagaId(), sagaEvent.getStatus());
@@ -163,10 +208,32 @@ public class SagaOrchestrator {
         if (state == null) {
             return;
         }
-        log.warn("Failing saga state {} due to timeout: {}", state.getSagaId(), reason);
-        state.setStatus(SagaState.STATUS_FAILED);
-        state.setFailureReason(reason);
-        sagaStateRepository.save(state);
+        SagaState current = sagaStateRepository.findById(state.getSagaId()).orElse(null);
+        if (current == null || !SagaState.STATUS_IN_PROGRESS.equals(current.getStatus())) {
+            return;
+        }
+        log.warn("Failing saga state {} due to timeout: {}", current.getSagaId(), reason);
+        compensateState(current, current.getCurrentStep(),
+                new SagaEvent(current.getSagaId(), current.getCurrentStep(), "TIMEOUT", current.getPayload()), reason);
+    }
+
+    private void compensateState(SagaState state, String failedStep, SagaEvent sagaEvent, String reason) {
+        if (!sagaStateRepository.tryLock(state.getSagaId())) {
+            log.warn("Saga state {} is already being compensated", state.getSagaId());
+            return;
+        }
+        try {
+            state.setStatus(SagaState.STATUS_COMPENSATING);
+            state.setFailureReason(reason);
+            sagaStateRepository.save(state);
+
+            rollbackFailedStep(failedStep, sagaEvent);
+
+            state.setStatus(SagaState.STATUS_FAILED);
+            sagaStateRepository.save(state);
+        } finally {
+            sagaStateRepository.unlock(state.getSagaId());
+        }
     }
 
     private void sendNotificationRequest(SagaInstance sagaInstance, UserCreatedEvent event) {
@@ -176,6 +243,7 @@ public class SagaOrchestrator {
             
             String message = objectMapper.writeValueAsString(event);
             
+            armDeadline(sagaInstance);
             kafkaTemplate.send(topic, correlationId, message);
             
             log.info("Sent notification request - correlationId={}, topic={}, step={}",
@@ -202,6 +270,12 @@ public class SagaOrchestrator {
 
         if (sagaInstance == null) {
             log.error("Saga instance not found - correlationId={}", correlationId);
+            return;
+        }
+
+        if (!isActive(sagaInstance)) {
+            log.warn("Late notification response ignored for inactive saga - correlationId={}, state={}",
+                    correlationId, sagaInstance.getState());
             return;
         }
 
@@ -238,6 +312,8 @@ public class SagaOrchestrator {
                     UserCreatedEvent.class);
             
             String message = objectMapper.writeValueAsString(event);
+            armDeadline(sagaInstance);
+            sagaInstanceRepository.save(sagaInstance);
             kafkaTemplate.send(topic, correlationId, message);
             
             log.info("Sent cabinet create request - correlationId={}, topic={}, step={}",
@@ -261,6 +337,12 @@ public class SagaOrchestrator {
 
         if (sagaInstance == null) {
             log.error("Saga instance not found - correlationId={}", correlationId);
+            return;
+        }
+
+        if (!isActive(sagaInstance)) {
+            log.warn("Late cabinet response ignored for inactive saga - correlationId={}, state={}",
+                    correlationId, sagaInstance.getState());
             return;
         }
 
@@ -297,6 +379,8 @@ public class SagaOrchestrator {
                     UserCreatedEvent.class);
             
             String message = objectMapper.writeValueAsString(event);
+            armDeadline(sagaInstance);
+            sagaInstanceRepository.save(sagaInstance);
             kafkaTemplate.send(topic, correlationId, message);
             
             log.info("Sent nutrition calculate request - correlationId={}, topic={}, step={}",
@@ -323,6 +407,12 @@ public class SagaOrchestrator {
             return;
         }
 
+        if (!isActive(sagaInstance)) {
+            log.warn("Late nutrition response ignored for inactive saga - correlationId={}, state={}",
+                    correlationId, sagaInstance.getState());
+            return;
+        }
+
         if (sagaInstance.getCurrentStep() != SagaStep.CALCULATE_NUTRITION) {
             log.warn("Duplicate or out-of-order nutrition response ignored - correlationId={}, currentStep={}, expectedStep={}",
                     correlationId, sagaInstance.getCurrentStep(), SagaStep.CALCULATE_NUTRITION);
@@ -332,6 +422,7 @@ public class SagaOrchestrator {
         if (event.isSuccess()) {
             sagaInstance.setState(SagaStatus.COMPLETED);
             sagaInstance.setCompletedAt(Instant.now());
+            sagaInstance.setDeadlineAt(null);
             sagaInstanceRepository.save(sagaInstance);
             
             log.info("Saga completed successfully - correlationId={}, completedAt={}",
@@ -400,115 +491,230 @@ public class SagaOrchestrator {
 
     @Transactional
     public void startCompensation(SagaInstance sagaInstance) {
+        beginCompensation(sagaInstance, false);
+    }
+
+    /**
+     * Fails an active saga whose step deadline has passed and schedules compensation.
+     * Returns false when the saga is not (or no longer) eligible for timeout handling.
+     */
+    @Transactional
+    public boolean handleTimeout(UUID sagaId) {
+        SagaInstance sagaInstance = sagaInstanceRepository.findById(sagaId).orElse(null);
+        if (sagaInstance == null || !isActive(sagaInstance) || !isDue(sagaInstance, Instant.now())) {
+            return false;
+        }
+
+        log.warn("Saga timed out - correlationId={}, step={}, deadlineAt={}",
+                sagaInstance.getCorrelationId(), sagaInstance.getCurrentStep(), sagaInstance.getDeadlineAt());
+
+        sagaInstance.setErrorMessage("Timeout waiting for step " + sagaInstance.getCurrentStep());
+        beginCompensation(sagaInstance, true);
+        return true;
+    }
+
+    /**
+     * Sends pending compensation commands of a COMPENSATING saga in reverse step order.
+     * Ownership is claimed through an optimistic-locked lease on deadlineAt; progress is persisted after
+     * every acknowledged send, so a restart or another instance resumes from the first unsent action.
+     */
+    public void resumeCompensation(UUID sagaId) {
+        SagaInstance sagaInstance = claimCompensation(sagaId);
+        if (sagaInstance == null) {
+            return;
+        }
+
+        Deque<String> pending = new ArrayDeque<>(parseActions(sagaInstance.getCompensationPending()));
+        while (!pending.isEmpty()) {
+            String action = pending.peekFirst();
+            try {
+                sendCompensation(sagaInstance, action);
+            } catch (Exception e) {
+                log.error("Compensation action failed - correlationId={}, action={}",
+                        sagaInstance.getCorrelationId(), action, e);
+                recordCompensationFailure(sagaId, sagaInstance.getVersion(), action, e);
+                return;
+            }
+            pending.removeFirst();
+            sagaInstance = persistCompensationProgress(sagaId, sagaInstance.getVersion(), List.copyOf(pending));
+            if (sagaInstance == null) {
+                return;
+            }
+        }
+        if (sagaInstance.getState() == SagaStatus.COMPENSATING) {
+            persistCompensationProgress(sagaId, sagaInstance.getVersion(), List.of());
+        }
+    }
+
+    private void beginCompensation(SagaInstance sagaInstance, boolean includeCurrentStep) {
         String correlationId = sagaInstance.getCorrelationId();
-        SagaStep failedStep = sagaInstance.getCurrentStep();
-        
-        log.info("Starting compensation - correlationId={}, failedStep={}, error={}",
-                correlationId, failedStep, sagaInstance.getErrorMessage());
+        if (!isActive(sagaInstance)) {
+            log.warn("Compensation already started or saga finished - correlationId={}, state={}",
+                    correlationId, sagaInstance.getState());
+            return;
+        }
+
+        List<String> plan = compensationPlan(sagaInstance.getCurrentStep(), includeCurrentStep);
+        log.info("Starting compensation - correlationId={}, failedStep={}, plan={}, error={}",
+                correlationId, sagaInstance.getCurrentStep(), plan, sagaInstance.getErrorMessage());
 
         sagaInstance.setState(SagaStatus.COMPENSATING);
+        sagaInstance.setCompensationPending(String.join(",", plan));
+        sagaInstance.setCompensationAttempts(0);
+        sagaInstance.setDeadlineAt(Instant.now());
         sagaInstanceRepository.save(sagaInstance);
 
-        try {
-            // Send compensation in reverse order
-            switch (failedStep) {
-                case CALCULATE_NUTRITION:
-                    // Failed at NUTRITION, compensate cabinet and notification
-                    sendCabinetCompensation(sagaInstance);
-                    break;
-                case CREATE_CABINET:
-                    // Failed at CABINET, compensate notification
-                    sendNotificationCompensation(sagaInstance);
-                    break;
-                case SEND_NOTIFICATION:
-                case CREATE_USER:
-                default:
-                    // Failed at NOTIFICATION or USER, skip to user compensation
-                    break;
+        UUID sagaId = sagaInstance.getId();
+        runAfterCommit(() -> resumeCompensation(sagaId));
+    }
+
+    private SagaInstance claimCompensation(UUID sagaId) {
+        return requiresNew().execute(status -> {
+            SagaInstance saga = sagaInstanceRepository.findById(sagaId).orElse(null);
+            Instant now = Instant.now();
+            if (saga == null || saga.getState() != SagaStatus.COMPENSATING || !isDue(saga, now)) {
+                return null;
             }
-            
-            // Always send user compensation as last step
-            sendUserCompensation(sagaInstance);
-        } catch (Exception e) {
-            log.error("Error during compensation - correlationId={}", correlationId, e);
-            sagaInstance.setState(SagaStatus.FAILED);
-            sagaInstance.setErrorMessage("Compensation failed: " + e.getMessage());
-            sagaInstanceRepository.save(sagaInstance);
-        }
+            if (saga.getCompensationPending() == null) {
+                saga.setCompensationPending(String.join(",", compensationPlan(saga.getCurrentStep(), false)));
+            }
+            saga.setDeadlineAt(now.plusMillis(compensationLeaseMs));
+            return sagaInstanceRepository.saveAndFlush(saga);
+        });
     }
 
-    private void sendCabinetCompensation(SagaInstance sagaInstance) {
-        try {
-            String correlationId = sagaInstance.getCorrelationId();
-            CompensationEvent event = CompensationEvent.builder()
-                    .correlationId(correlationId)
-                    .userId(sagaInstance.getUserId())
-                    .action("DELETE_CABINET")
-                    .reason(sagaInstance.getErrorMessage())
-                    .build();
-
-            String message = objectMapper.writeValueAsString(event);
-            kafkaTemplate.send(topics.getCabinetCompensate(), correlationId, message);
-            
-            log.info("Sent cabinet compensation - correlationId={}, action=DELETE_CABINET",
-                    correlationId);
-        } catch (Exception e) {
-            log.error("Failed to send cabinet compensation - correlationId={}",
-                    sagaInstance.getCorrelationId(), e);
-            throw new RuntimeException(e);
-        }
+    private SagaInstance persistCompensationProgress(UUID sagaId, Long expectedVersion, List<String> remaining) {
+        return requiresNew().execute(status -> {
+            SagaInstance saga = loadOwned(sagaId, expectedVersion);
+            if (saga == null) {
+                return null;
+            }
+            saga.setCompensationPending(String.join(",", remaining));
+            if (remaining.isEmpty()) {
+                saga.setState(SagaStatus.COMPENSATED);
+                saga.setDeadlineAt(null);
+                saga.setCompletedAt(Instant.now());
+                log.info("Compensation completed - correlationId={}, state=COMPENSATED", saga.getCorrelationId());
+            } else {
+                saga.setDeadlineAt(Instant.now().plusMillis(compensationLeaseMs));
+            }
+            return sagaInstanceRepository.saveAndFlush(saga);
+        });
     }
 
-    private void sendNotificationCompensation(SagaInstance sagaInstance) {
-        try {
-            String correlationId = sagaInstance.getCorrelationId();
-            CompensationEvent event = CompensationEvent.builder()
-                    .correlationId(correlationId)
-                    .userId(sagaInstance.getUserId())
-                    .action("CANCEL_NOTIFICATION")
-                    .reason(sagaInstance.getErrorMessage())
-                    .build();
-
-            String message = objectMapper.writeValueAsString(event);
-            kafkaTemplate.send(topics.getNotificationCompensate(), correlationId, message);
-            
-            log.info("Sent notification compensation - correlationId={}, action=CANCEL_NOTIFICATION",
-                    correlationId);
-        } catch (Exception e) {
-            log.error("Failed to send notification compensation - correlationId={}",
-                    sagaInstance.getCorrelationId(), e);
-            throw new RuntimeException(e);
-        }
+    private void recordCompensationFailure(UUID sagaId, Long expectedVersion, String action, Exception error) {
+        requiresNew().executeWithoutResult(status -> {
+            SagaInstance saga = loadOwned(sagaId, expectedVersion);
+            if (saga == null) {
+                return;
+            }
+            int attempts = saga.getCompensationAttempts() + 1;
+            saga.setCompensationAttempts(attempts);
+            saga.setErrorMessage("Compensation failed at " + action + ": " + error.getMessage());
+            if (attempts >= maxCompensationAttempts) {
+                saga.setState(SagaStatus.FAILED);
+                saga.setDeadlineAt(null);
+                log.error("Compensation attempts exhausted - correlationId={}, action={}, attempts={}, state=FAILED",
+                        saga.getCorrelationId(), action, attempts);
+            } else {
+                saga.setDeadlineAt(Instant.now().plusMillis(compensationRetryDelayMs));
+                log.warn("Compensation will be retried - correlationId={}, action={}, attempt={}/{}",
+                        saga.getCorrelationId(), action, attempts, maxCompensationAttempts);
+            }
+            sagaInstanceRepository.saveAndFlush(saga);
+        });
     }
 
-    private void sendUserCompensation(SagaInstance sagaInstance) {
-        try {
-            String correlationId = sagaInstance.getCorrelationId();
-            CompensationEvent event = CompensationEvent.builder()
-                    .correlationId(correlationId)
-                    .userId(sagaInstance.getUserId())
-                    .action("DELETE_USER")
-                    .reason(sagaInstance.getErrorMessage())
-                    .build();
+    private SagaInstance loadOwned(UUID sagaId, Long expectedVersion) {
+        SagaInstance saga = sagaInstanceRepository.findById(sagaId).orElse(null);
+        if (saga == null || saga.getState() != SagaStatus.COMPENSATING
+                || !Objects.equals(saga.getVersion(), expectedVersion)) {
+            log.warn("Compensation ownership lost - sagaId={}", sagaId);
+            return null;
+        }
+        return saga;
+    }
 
-            String message = objectMapper.writeValueAsString(event);
-            kafkaTemplate.send(topics.getUserCompensate(), correlationId, message);
-            
-            log.info("Sent user compensation - correlationId={}, action=DELETE_USER",
-                    correlationId);
+    private static List<String> compensationPlan(SagaStep failedStep, boolean includeFailedStep) {
+        List<String> plan = new ArrayList<>();
+        int failedIndex = FORWARD_STEPS.indexOf(failedStep);
+        for (int i = includeFailedStep ? failedIndex : failedIndex - 1; i >= 0; i--) {
+            String action = COMPENSATION_ACTIONS.get(FORWARD_STEPS.get(i));
+            if (action != null) {
+                plan.add(action);
+            }
+        }
+        plan.add(ACTION_DELETE_USER);
+        return plan;
+    }
 
-            // Mark saga as compensated
-            sagaInstance.setState(SagaStatus.COMPENSATED);
-            sagaInstanceRepository.save(sagaInstance);
-            
-            log.info("Compensation completed - correlationId={}, state=COMPENSATED",
-                    correlationId);
-        } catch (Exception e) {
-            log.error("Failed to send user compensation - correlationId={}",
-                    sagaInstance.getCorrelationId(), e);
-            sagaInstance.setState(SagaStatus.FAILED);
-            sagaInstanceRepository.save(sagaInstance);
-            throw new RuntimeException(e);
+    private void sendCompensation(SagaInstance sagaInstance, String action) throws Exception {
+        String correlationId = sagaInstance.getCorrelationId();
+        CompensationEvent event = CompensationEvent.builder()
+                .correlationId(correlationId)
+                .userId(sagaInstance.getUserId())
+                .action(action)
+                .reason(sagaInstance.getErrorMessage())
+                .build();
+
+        String message = objectMapper.writeValueAsString(event);
+        kafkaTemplate.send(compensationTopic(action), correlationId, message)
+                .get(kafkaSendTimeoutMs, TimeUnit.MILLISECONDS);
+
+        log.info("Sent compensation - correlationId={}, action={}", correlationId, action);
+    }
+
+    private String compensationTopic(String action) {
+        return switch (action) {
+            case ACTION_DELETE_CABINET -> topics.getCabinetCompensate();
+            case ACTION_CANCEL_NOTIFICATION -> topics.getNotificationCompensate();
+            case ACTION_DELETE_USER -> topics.getUserCompensate();
+            default -> throw new IllegalArgumentException("Unknown compensation action: " + action);
+        };
+    }
+
+    private static List<String> parseActions(String actions) {
+        if (actions == null || actions.isBlank()) {
+            return List.of();
+        }
+        return Arrays.asList(actions.split(","));
+    }
+
+    private static boolean isActive(SagaInstance sagaInstance) {
+        return !INACTIVE_STATES.contains(sagaInstance.getState());
+    }
+
+    private static boolean isDue(SagaInstance sagaInstance, Instant now) {
+        return sagaInstance.getDeadlineAt() != null && !sagaInstance.getDeadlineAt().isAfter(now);
+    }
+
+    private void armDeadline(SagaInstance sagaInstance) {
+        sagaInstance.setDeadlineAt(Instant.now().plusMillis(stepTimeoutMs));
+    }
+
+    private TransactionTemplate requiresNew() {
+        TransactionTemplate template = new TransactionTemplate(transactionManager);
+        template.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+        return template;
+    }
+
+    private static void runAfterCommit(Runnable action) {
+        Runnable safeAction = () -> {
+            try {
+                action.run();
+            } catch (Exception e) {
+                log.error("Deferred compensation failed, timeout monitor will retry", e);
+            }
+        };
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    safeAction.run();
+                }
+            });
+        } else {
+            safeAction.run();
         }
     }
 }

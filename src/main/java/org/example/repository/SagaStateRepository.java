@@ -14,7 +14,9 @@ import java.util.Set;
 public class SagaStateRepository {
 
     private static final String KEY_PREFIX = "saga:state:";
+    private static final String LOCK_PREFIX = "saga:lock:";
     private static final Duration TTL = Duration.ofDays(7);
+    private static final Duration LOCK_TTL = Duration.ofMinutes(5);
 
     private final RedisTemplate<String, SagaState> redisTemplate;
 
@@ -44,6 +46,16 @@ public class SagaStateRepository {
             }
         }
         return result;
+    }
+
+    public boolean tryLock(String sagaId) {
+        SagaState marker = new SagaState();
+        marker.setSagaId(sagaId);
+        return Boolean.TRUE.equals(redisTemplate.opsForValue().setIfAbsent(LOCK_PREFIX + sagaId, marker, LOCK_TTL));
+    }
+
+    public void unlock(String sagaId) {
+        redisTemplate.delete(LOCK_PREFIX + sagaId);
     }
 
     public void delete(String sagaId) {

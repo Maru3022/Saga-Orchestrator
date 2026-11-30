@@ -18,7 +18,7 @@ import java.util.UUID;
         @Index(name = "idx_user_id", columnList = "user_id")
 })
 @Data
-@Builder
+@Builder(toBuilder = true)
 @NoArgsConstructor
 @AllArgsConstructor
 public class SagaInstance {
@@ -68,6 +68,20 @@ public class SagaInstance {
 
     @Column(name = "error_message", columnDefinition = "TEXT")
     private String errorMessage;
+
+    @Column(name = "deadline_at")
+    private Instant deadlineAt;
+
+    @Column(name = "compensation_pending", length = 255)
+    private String compensationPending;
+
+    @Column(name = "compensation_attempts", nullable = false)
+    @Builder.Default
+    private Integer compensationAttempts = 0;
+
+    @Version
+    @Column(name = "version", nullable = false)
+    private Long version;
 
     @PrePersist
     protected void onCreate() {
