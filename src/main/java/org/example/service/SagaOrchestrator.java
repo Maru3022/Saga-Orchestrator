@@ -51,8 +51,10 @@ public class SagaOrchestrator {
             EnumSet.of(SagaStatus.COMPLETED, SagaStatus.COMPENSATING, SagaStatus.COMPENSATED, SagaStatus.FAILED);
 
     private static final List<SagaStep> FORWARD_STEPS =
-            List.of(SagaStep.SEND_NOTIFICATION, SagaStep.CREATE_CABINET, SagaStep.CALCULATE_NUTRITION);
+            List.of(SagaStep.CREATE_USER, SagaStep.SEND_NOTIFICATION, SagaStep.CREATE_CABINET,
+                    SagaStep.CALCULATE_NUTRITION);
     private static final Map<SagaStep, String> COMPENSATION_ACTIONS = Map.of(
+            SagaStep.CREATE_USER, ACTION_DELETE_USER,
             SagaStep.SEND_NOTIFICATION, ACTION_CANCEL_NOTIFICATION,
             SagaStep.CREATE_CABINET, ACTION_DELETE_CABINET);
 
@@ -575,7 +577,7 @@ public class SagaOrchestrator {
             return;
         }
 
-        List<String> plan = compensationPlan(sagaInstance.getCurrentStep(), includeCurrentStep);
+        List<String> plan = compensationPlan(sagaInstance, includeCurrentStep);
         log.info("Starting compensation - correlationId={}, failedStep={}, plan={}, error={}",
                 correlationId, sagaInstance.getCurrentStep(), plan, sagaInstance.getErrorMessage());
 
@@ -597,7 +599,7 @@ public class SagaOrchestrator {
                 return null;
             }
             if (saga.getCompensationPending() == null) {
-                saga.setCompensationPending(String.join(",", compensationPlan(saga.getCurrentStep(), false)));
+                saga.setCompensationPending(String.join(",", compensationPlan(saga, false)));
             }
             saga.setDeadlineAt(now.plusMillis(compensationLeaseMs));
             return sagaInstanceRepository.saveAndFlush(saga);
@@ -656,16 +658,20 @@ public class SagaOrchestrator {
         return saga;
     }
 
-    private static List<String> compensationPlan(SagaStep failedStep, boolean includeFailedStep) {
+    /** Reverse-order compensations for the steps this saga actually executed. */
+    private static List<String> compensationPlan(SagaInstance saga, boolean includeFailedStep) {
         List<String> plan = new ArrayList<>();
-        int failedIndex = FORWARD_STEPS.indexOf(failedStep);
+        int failedIndex = FORWARD_STEPS.indexOf(saga.getCurrentStep());
         for (int i = includeFailedStep ? failedIndex : failedIndex - 1; i >= 0; i--) {
-            String action = COMPENSATION_ACTIONS.get(FORWARD_STEPS.get(i));
+            SagaStep step = FORWARD_STEPS.get(i);
+            if (step == SagaStep.CREATE_USER && !Boolean.TRUE.equals(saga.getUserCreatedBySaga())) {
+                continue;
+            }
+            String action = COMPENSATION_ACTIONS.get(step);
             if (action != null) {
                 plan.add(action);
             }
         }
-        plan.add(ACTION_DELETE_USER);
         return plan;
     }
 

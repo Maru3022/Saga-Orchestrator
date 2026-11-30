@@ -79,6 +79,11 @@ public class SagaInstance {
     @Builder.Default
     private Integer compensationAttempts = 0;
 
+    /** True only when this saga itself created the account; the onboarding saga starts after registration. */
+    @Column(name = "user_created_by_saga", nullable = false)
+    @Builder.Default
+    private Boolean userCreatedBySaga = false;
+
     @Version
     @Column(name = "version", nullable = false)
     private Long version;

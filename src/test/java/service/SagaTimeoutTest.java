@@ -2,6 +2,7 @@ package service;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.example.config.SagaTopicsProperties;
+import org.example.model.CabinetResponseEvent;
 import org.example.model.CompensationEvent;
 import org.example.model.NotificationResponseEvent;
 import org.example.model.NutritionResponseEvent;
@@ -102,8 +103,8 @@ class SagaTimeoutTest {
         assertNull(result.getDeadlineAt());
         assertEquals("", result.getCompensationPending());
         assertTrue(result.getErrorMessage().contains("Timeout"));
-        assertEquals(List.of("DELETE_CABINET", "CANCEL_NOTIFICATION", "DELETE_USER"), sentActions);
-        assertEquals(List.of(CABINET_TOPIC, NOTIFICATION_TOPIC, USER_TOPIC), sentTopics);
+        assertEquals(List.of("DELETE_CABINET", "CANCEL_NOTIFICATION"), sentActions);
+        assertEquals(List.of(CABINET_TOPIC, NOTIFICATION_TOPIC), sentTopics);
     }
 
     @Test
@@ -141,7 +142,7 @@ class SagaTimeoutTest {
         assertFalse(orchestrator.handleTimeout(saga.getId()));
         orchestrator.resumeCompensation(saga.getId());
 
-        assertEquals(List.of("CANCEL_NOTIFICATION", "DELETE_USER"), sentActions);
+        assertEquals(List.of("CANCEL_NOTIFICATION"), sentActions);
         assertEquals(SagaStatus.COMPENSATED, db.get(saga.getId()).getState());
     }
 
@@ -154,7 +155,7 @@ class SagaTimeoutTest {
         orchestrator.handleNutritionResponse(NutritionResponseEvent.builder()
                 .correlationId(saga.getCorrelationId()).userId(saga.getUserId()).success(false).errorMessage("boom").build());
 
-        assertEquals(List.of("DELETE_CABINET", "CANCEL_NOTIFICATION", "DELETE_USER"), sentActions);
+        assertEquals(List.of("DELETE_CABINET", "CANCEL_NOTIFICATION"), sentActions);
         assertEquals(SagaStatus.COMPENSATED, db.get(saga.getId()).getState());
     }
 
@@ -167,7 +168,7 @@ class SagaTimeoutTest {
 
         SagaInstance afterFailure = db.get(saga.getId());
         assertEquals(SagaStatus.COMPENSATING, afterFailure.getState());
-        assertEquals("CANCEL_NOTIFICATION,DELETE_USER", afterFailure.getCompensationPending());
+        assertEquals("CANCEL_NOTIFICATION", afterFailure.getCompensationPending());
         assertEquals(1, afterFailure.getCompensationAttempts());
         assertTrue(afterFailure.getDeadlineAt().isAfter(Instant.now()));
         assertEquals(List.of("DELETE_CABINET"), sentActions);
@@ -179,7 +180,7 @@ class SagaTimeoutTest {
         store(afterFailure);
         monitor.checkDueSagaInstances();
 
-        assertEquals(List.of("DELETE_CABINET", "CANCEL_NOTIFICATION", "DELETE_USER"), sentActions);
+        assertEquals(List.of("DELETE_CABINET", "CANCEL_NOTIFICATION"), sentActions);
         assertEquals(SagaStatus.COMPENSATED, db.get(saga.getId()).getState());
     }
 
@@ -188,7 +189,7 @@ class SagaTimeoutTest {
         ReflectionTestUtils.setField(orchestrator, "maxCompensationAttempts", 2);
         ReflectionTestUtils.setField(orchestrator, "compensationRetryDelayMs", 0L);
         SagaInstance saga = persist(SagaStatus.USER_CREATED, SagaStep.SEND_NOTIFICATION, Instant.now().minusSeconds(1));
-        failTopic(USER_TOPIC, Integer.MAX_VALUE);
+        failTopic(NOTIFICATION_TOPIC, Integer.MAX_VALUE);
 
         monitor.checkDueSagaInstances();
         monitor.checkDueSagaInstances();
@@ -197,15 +198,15 @@ class SagaTimeoutTest {
         SagaInstance result = db.get(saga.getId());
         assertEquals(SagaStatus.FAILED, result.getState());
         assertEquals(2, result.getCompensationAttempts());
-        assertEquals("DELETE_USER", result.getCompensationPending());
+        assertEquals("CANCEL_NOTIFICATION", result.getCompensationPending());
         assertNull(result.getDeadlineAt());
-        assertEquals(List.of("CANCEL_NOTIFICATION"), sentActions);
+        assertTrue(sentActions.isEmpty());
     }
 
     @Test
     void activeLeaseBlocksSecondCompensator() {
         SagaInstance saga = persist(SagaStatus.COMPENSATING, SagaStep.CREATE_CABINET, Instant.now().plusSeconds(60));
-        saga.setCompensationPending("DELETE_CABINET,CANCEL_NOTIFICATION,DELETE_USER");
+        saga.setCompensationPending("DELETE_CABINET,CANCEL_NOTIFICATION");
         store(saga);
 
         orchestrator.resumeCompensation(saga.getId());
@@ -236,7 +237,7 @@ class SagaTimeoutTest {
         second.join(10_000);
         monitor.checkDueSagaInstances();
 
-        assertEquals(List.of("DELETE_CABINET", "CANCEL_NOTIFICATION", "DELETE_USER"), sentActions);
+        assertEquals(List.of("DELETE_CABINET", "CANCEL_NOTIFICATION"), sentActions);
         assertEquals(SagaStatus.COMPENSATED, db.get(saga.getId()).getState());
     }
 
@@ -293,6 +294,47 @@ class SagaTimeoutTest {
         assertEquals(1, result.getRetryCount());
         assertEquals(SagaStep.CREATE_CABINET, result.getCurrentStep());
         assertEquals(List.of("cabinet.create"), sentTopics);
+    }
+
+    @Test
+    void timeoutAfterNotificationSentDoesNotDeleteExistingAccount() {
+        SagaInstance saga = persist(SagaStatus.NOTIFICATION_SENT, SagaStep.CREATE_CABINET, Instant.now().minusSeconds(1));
+
+        monitor.checkDueSagaInstances();
+        monitor.checkDueSagaInstances();
+
+        assertEquals(SagaStatus.COMPENSATED, db.get(saga.getId()).getState());
+        assertEquals(List.of("DELETE_CABINET", "CANCEL_NOTIFICATION"), sentActions);
+        assertFalse(sentTopics.contains(USER_TOPIC));
+    }
+
+    @Test
+    void cabinetFailureDoesNotDeleteUser() {
+        SagaInstance saga = persist(SagaStatus.NOTIFICATION_SENT, SagaStep.CREATE_CABINET, Instant.now().plusSeconds(60));
+        saga.setRetryCount(saga.getMaxRetries());
+        store(saga);
+
+        orchestrator.handleCabinetResponse(CabinetResponseEvent.builder()
+                .correlationId(saga.getCorrelationId()).userId(saga.getUserId()).success(false).errorMessage("boom").build());
+
+        assertEquals(SagaStatus.COMPENSATED, db.get(saga.getId()).getState());
+        assertEquals(List.of("CANCEL_NOTIFICATION"), sentActions);
+        assertFalse(sentTopics.contains(USER_TOPIC));
+    }
+
+    @Test
+    void sagaThatCreatedUserDeletesItLastAndOnlyOnce() {
+        SagaInstance saga = persist(SagaStatus.NOTIFICATION_SENT, SagaStep.CREATE_CABINET, Instant.now().minusSeconds(1));
+        saga.setUserCreatedBySaga(true);
+        store(saga);
+
+        monitor.checkDueSagaInstances();
+        monitor.checkDueSagaInstances();
+        assertFalse(orchestrator.handleTimeout(saga.getId()));
+
+        assertEquals(SagaStatus.COMPENSATED, db.get(saga.getId()).getState());
+        assertEquals(List.of("DELETE_CABINET", "CANCEL_NOTIFICATION", "DELETE_USER"), sentActions);
+        assertEquals(List.of(CABINET_TOPIC, NOTIFICATION_TOPIC, USER_TOPIC), sentTopics);
     }
 
     private SagaInstance persist(SagaStatus state, SagaStep step, Instant deadline) {

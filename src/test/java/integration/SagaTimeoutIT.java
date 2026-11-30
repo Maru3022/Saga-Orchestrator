@@ -109,23 +109,22 @@ class SagaTimeoutIT {
         SagaInstance result = repository.findById(saga.getId()).orElseThrow();
         assertThat(result.getState()).isEqualTo(SagaStatus.COMPENSATED);
         assertThat(result.getDeadlineAt()).isNull();
-        assertThat(actions(recordsFor(saga.getCorrelationId(), 3)))
+        assertThat(actions(recordsFor(saga.getCorrelationId(), 2)))
                 .containsExactlyInAnyOrder(
                         topics.getCabinetCompensate() + ":DELETE_CABINET",
-                        topics.getNotificationCompensate() + ":CANCEL_NOTIFICATION",
-                        topics.getUserCompensate() + ":DELETE_USER");
+                        topics.getNotificationCompensate() + ":CANCEL_NOTIFICATION");
     }
 
     @Test
     void interruptedCompensationResumesWithRemainingActionsOnly() throws Exception {
         SagaInstance saga = persist(SagaStatus.COMPENSATING, SagaStep.CREATE_CABINET,
-                Instant.now().minusSeconds(5), "DELETE_USER");
+                Instant.now().minusSeconds(5), "CANCEL_NOTIFICATION");
 
         monitor.checkDueSagaInstances();
 
         assertThat(repository.findById(saga.getId()).orElseThrow().getState()).isEqualTo(SagaStatus.COMPENSATED);
         assertThat(actions(recordsFor(saga.getCorrelationId(), 1)))
-                .containsExactly(topics.getUserCompensate() + ":DELETE_USER");
+                .containsExactly(topics.getNotificationCompensate() + ":CANCEL_NOTIFICATION");
     }
 
     @Test
@@ -148,10 +147,8 @@ class SagaTimeoutIT {
         monitor.checkDueSagaInstances();
 
         assertThat(repository.findById(saga.getId()).orElseThrow().getState()).isEqualTo(SagaStatus.COMPENSATED);
-        assertThat(actions(recordsFor(saga.getCorrelationId(), 2)))
-                .containsExactlyInAnyOrder(
-                        topics.getNotificationCompensate() + ":CANCEL_NOTIFICATION",
-                        topics.getUserCompensate() + ":DELETE_USER");
+        assertThat(actions(recordsFor(saga.getCorrelationId(), 1)))
+                .containsExactly(topics.getNotificationCompensate() + ":CANCEL_NOTIFICATION");
     }
 
     @Test
@@ -173,9 +170,8 @@ class SagaTimeoutIT {
         assertThat(result.getState()).isEqualTo(SagaStatus.COMPENSATED);
         assertThat(result.getCurrentStep()).isEqualTo(SagaStep.SEND_NOTIFICATION);
         assertThat(repository.findAll()).filteredOn(s -> s.getCorrelationId().equals(correlationId)).hasSize(1);
-        assertThat(recordsFor(correlationId, 3)).extracting(ConsumerRecord::topic)
-                .containsExactlyInAnyOrder(topics.getNotificationSend(),
-                        topics.getNotificationCompensate(), topics.getUserCompensate());
+        assertThat(recordsFor(correlationId, 2)).extracting(ConsumerRecord::topic)
+                .containsExactlyInAnyOrder(topics.getNotificationSend(), topics.getNotificationCompensate());
     }
 
     private SagaInstance persist(SagaStatus state, SagaStep step, Instant deadline, String pending) {
