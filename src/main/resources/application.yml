@@ -95,6 +95,12 @@ saga:
     nutrition-response-dlt: ${SAGA_TOPIC_NUTRITION_RESPONSE_DLT:saga.nutrition.response.DLT}
 
 management:
+  tracing:
+    sampling:
+      probability: ${MANAGEMENT_TRACING_SAMPLING_PROBABILITY:0.1}
+  otlp:
+    tracing:
+      endpoint: ${OTEL_EXPORTER_OTLP_TRACES_ENDPOINT:http://localhost:4318/v1/traces}
   endpoints:
     web:
       exposure:
@@ -116,4 +122,4 @@ logging:
     org.example: DEBUG
     org.springframework.kafka: INFO
   pattern:
-    console: "%d{yyyy-MM-dd HH:mm:ss.SSS} - %logger{36} - %msg%n"
+    console: "%d{yyyy-MM-dd HH:mm:ss.SSS} [%X{traceId:-},%X{spanId:-}] - %logger{36} - %msg%n"
