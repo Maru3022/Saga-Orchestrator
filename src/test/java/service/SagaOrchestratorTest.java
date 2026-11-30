@@ -139,4 +139,41 @@ class SagaOrchestratorTest {
         verify(stepHandler2, never()).processRollback(any());
         org.junit.jupiter.api.Assertions.assertEquals(SagaState.STATUS_IN_PROGRESS, state.getStatus());
     }
+
+    @Test
+    void redisTimeoutSkippedWhenStateChangedSinceObserved() {
+        SagaState observed = new SagaState("saga-type", Map.of());
+        observed.setSagaId("saga-4");
+        observed.setCurrentStep("TRAINS");
+        observed.setUpdatedAt(1000L);
+        SagaState current = new SagaState("saga-type", Map.of());
+        current.setSagaId("saga-4");
+        current.setCurrentStep("NUTRITION");
+        current.setUpdatedAt(2000L);
+        when(repository.findById("saga-4")).thenReturn(Optional.of(current));
+        when(repository.tryLock("saga-4")).thenReturn(true);
+
+        orchestrator.failAndRollback(observed, "timeout");
+
+        verify(stepHandler1, never()).processRollback(any());
+        verify(stepHandler2, never()).processRollback(any());
+        org.junit.jupiter.api.Assertions.assertEquals(SagaState.STATUS_IN_PROGRESS, current.getStatus());
+        verify(repository).unlock("saga-4");
+    }
+
+    @Test
+    void redisInterruptedCompensationIsResumed() {
+        SagaState state = new SagaState("saga-type", Map.of());
+        state.setSagaId("saga-5");
+        state.setCurrentStep("NUTRITION");
+        state.setStatus(SagaState.STATUS_COMPENSATING);
+        when(repository.findById("saga-5")).thenReturn(Optional.of(state));
+        when(repository.tryLock("saga-5")).thenReturn(true);
+
+        orchestrator.failAndRollback(state, "timeout");
+
+        verify(stepHandler2).processRollback(any(SagaEvent.class));
+        verify(stepHandler1).processRollback(any(SagaEvent.class));
+        org.junit.jupiter.api.Assertions.assertEquals(SagaState.STATUS_FAILED, state.getStatus());
+    }
 }

@@ -68,11 +68,11 @@ public class SagaTimeoutMonitor {
     }
 
     void checkStuckSagaStates() {
-        for (SagaState state : sagaStateRepository.findAllInProgress()) {
+        for (SagaState state : sagaStateRepository.findAllUnfinished()) {
             long age = System.currentTimeMillis() - state.getUpdatedAt();
             if (age > timeoutMs) {
-                log.warn("Saga {} timed out at step {} ({} ms), triggering compensation",
-                        state.getSagaId(), state.getCurrentStep(), age);
+                log.warn("Saga {} stuck in {} at step {} ({} ms), triggering compensation",
+                        state.getSagaId(), state.getStatus(), state.getCurrentStep(), age);
                 sagaOrchestrator.failAndRollback(state, "Timeout waiting for step " + state.getCurrentStep());
             }
         }

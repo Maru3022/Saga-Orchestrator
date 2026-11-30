@@ -34,6 +34,14 @@ public class SagaStateRepository {
     }
 
     public List<SagaState> findAllInProgress() {
+        return findAllWithStatus(Set.of(SagaState.STATUS_IN_PROGRESS));
+    }
+
+    public List<SagaState> findAllUnfinished() {
+        return findAllWithStatus(Set.of(SagaState.STATUS_IN_PROGRESS, SagaState.STATUS_COMPENSATING));
+    }
+
+    private List<SagaState> findAllWithStatus(Set<String> statuses) {
         Set<String> keys = redisTemplate.keys(KEY_PREFIX + "*");
         List<SagaState> result = new ArrayList<>();
         if (keys == null) {
@@ -41,7 +49,7 @@ public class SagaStateRepository {
         }
         for (String key : keys) {
             SagaState state = redisTemplate.opsForValue().get(key);
-            if (state != null && SagaState.STATUS_IN_PROGRESS.equals(state.getStatus())) {
+            if (state != null && statuses.contains(state.getStatus())) {
                 result.add(state);
             }
         }

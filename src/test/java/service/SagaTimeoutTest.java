@@ -20,6 +20,8 @@ import org.springframework.orm.ObjectOptimisticLockingFailureException;
 import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.SimpleTransactionStatus;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.time.Instant;
 import java.util.List;
@@ -250,6 +252,24 @@ class SagaTimeoutTest {
         assertEquals(SagaStatus.COMPENSATED, db.get(saga.getId()).getState());
         assertEquals(SagaStep.SEND_NOTIFICATION, db.get(saga.getId()).getCurrentStep());
         assertTrue(sentTopics.isEmpty());
+    }
+
+    @Test
+    void forwardCommandIsNotPublishedWhenResponseTransactionDoesNotCommit() {
+        SagaInstance saga = persist(SagaStatus.USER_CREATED, SagaStep.SEND_NOTIFICATION, Instant.now().plusSeconds(60));
+        NotificationResponseEvent success = new NotificationResponseEvent();
+        success.setCorrelationId(saga.getCorrelationId());
+        success.setSuccess(true);
+
+        TransactionSynchronizationManager.initSynchronization();
+        try {
+            orchestrator.handleNotificationResponse(success);
+            assertFalse(sentTopics.contains("cabinet.create"));
+            TransactionSynchronizationManager.getSynchronizations().forEach(TransactionSynchronization::afterCommit);
+            assertTrue(sentTopics.contains("cabinet.create"));
+        } finally {
+            TransactionSynchronizationManager.clearSynchronization();
+        }
     }
 
     private SagaInstance persist(SagaStatus state, SagaStep step, Instant deadline) {

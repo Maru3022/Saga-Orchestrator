@@ -31,6 +31,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Predicate;
 
 @Slf4j
 @Service
@@ -169,7 +170,8 @@ public class SagaOrchestrator {
                         sagaStateRepository.save(state);
                     });
         } else if ("FAILED".equals(sagaEvent.getStatus())) {
-            compensateState(state, sagaEvent.getStepName(), sagaEvent, "Step failed: " + sagaEvent.getStepName());
+            compensateState(state.getSagaId(), "Step failed: " + sagaEvent.getStepName(),
+                    current -> SagaState.STATUS_IN_PROGRESS.equals(current.getStatus()), sagaEvent);
         } else {
             log.warn("Unhandled saga event status - sagaId={}, status={}",
                     sagaEvent.getSagaId(), sagaEvent.getStatus());
@@ -204,25 +206,35 @@ public class SagaOrchestrator {
         }
     }
 
-    public void failAndRollback(SagaState state, String reason) {
-        if (state == null) {
+    /**
+     * Rolls back a timed-out (IN_PROGRESS) or interrupted (COMPENSATING) Redis saga, provided it has not changed
+     * since the monitor observed it.
+     */
+    public void failAndRollback(SagaState observed, String reason) {
+        if (observed == null) {
             return;
         }
-        SagaState current = sagaStateRepository.findById(state.getSagaId()).orElse(null);
-        if (current == null || !SagaState.STATUS_IN_PROGRESS.equals(current.getStatus())) {
-            return;
-        }
-        log.warn("Failing saga state {} due to timeout: {}", current.getSagaId(), reason);
-        compensateState(current, current.getCurrentStep(),
-                new SagaEvent(current.getSagaId(), current.getCurrentStep(), "TIMEOUT", current.getPayload()), reason);
+        compensateState(observed.getSagaId(), reason, current ->
+                current.getUpdatedAt() == observed.getUpdatedAt()
+                        && (SagaState.STATUS_IN_PROGRESS.equals(current.getStatus())
+                        || SagaState.STATUS_COMPENSATING.equals(current.getStatus())), null);
     }
 
-    private void compensateState(SagaState state, String failedStep, SagaEvent sagaEvent, String reason) {
-        if (!sagaStateRepository.tryLock(state.getSagaId())) {
-            log.warn("Saga state {} is already being compensated", state.getSagaId());
+    private void compensateState(String sagaId, String reason, Predicate<SagaState> eligible, SagaEvent failedEvent) {
+        if (!sagaStateRepository.tryLock(sagaId)) {
+            log.warn("Saga state {} is already being compensated", sagaId);
             return;
         }
         try {
+            SagaState state = sagaStateRepository.findById(sagaId).orElse(null);
+            if (state == null || !eligible.test(state)) {
+                return;
+            }
+            String failedStep = failedEvent != null ? failedEvent.getStepName() : state.getCurrentStep();
+            SagaEvent sagaEvent = failedEvent != null ? failedEvent
+                    : new SagaEvent(sagaId, failedStep, "TIMEOUT", state.getPayload());
+            log.warn("Compensating saga state {} at step {}: {}", sagaId, failedStep, reason);
+
             state.setStatus(SagaState.STATUS_COMPENSATING);
             state.setFailureReason(reason);
             sagaStateRepository.save(state);
@@ -232,7 +244,7 @@ public class SagaOrchestrator {
             state.setStatus(SagaState.STATUS_FAILED);
             sagaStateRepository.save(state);
         } finally {
-            sagaStateRepository.unlock(state.getSagaId());
+            sagaStateRepository.unlock(sagaId);
         }
     }
 
@@ -244,7 +256,7 @@ public class SagaOrchestrator {
             String message = objectMapper.writeValueAsString(event);
             
             armDeadline(sagaInstance);
-            kafkaTemplate.send(topic, correlationId, message);
+            runAfterCommit(() -> kafkaTemplate.send(topic, correlationId, message));
             
             log.info("Sent notification request - correlationId={}, topic={}, step={}",
                     correlationId, topic, SagaStep.SEND_NOTIFICATION);
@@ -314,7 +326,7 @@ public class SagaOrchestrator {
             String message = objectMapper.writeValueAsString(event);
             armDeadline(sagaInstance);
             sagaInstanceRepository.save(sagaInstance);
-            kafkaTemplate.send(topic, correlationId, message);
+            runAfterCommit(() -> kafkaTemplate.send(topic, correlationId, message));
             
             log.info("Sent cabinet create request - correlationId={}, topic={}, step={}",
                     correlationId, topic, SagaStep.CREATE_CABINET);
@@ -381,7 +393,7 @@ public class SagaOrchestrator {
             String message = objectMapper.writeValueAsString(event);
             armDeadline(sagaInstance);
             sagaInstanceRepository.save(sagaInstance);
-            kafkaTemplate.send(topic, correlationId, message);
+            runAfterCommit(() -> kafkaTemplate.send(topic, correlationId, message));
             
             log.info("Sent nutrition calculate request - correlationId={}, topic={}, step={}",
                     correlationId, topic, SagaStep.CALCULATE_NUTRITION);
@@ -703,7 +715,7 @@ public class SagaOrchestrator {
             try {
                 action.run();
             } catch (Exception e) {
-                log.error("Deferred compensation failed, timeout monitor will retry", e);
+                log.error("Deferred Kafka send failed, timeout monitor will handle the saga", e);
             }
         };
         if (TransactionSynchronizationManager.isSynchronizationActive()) {
