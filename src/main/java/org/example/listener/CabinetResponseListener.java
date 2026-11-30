@@ -47,6 +47,8 @@ public class CabinetResponseListener {
 
         } catch (Exception e) {
             log.error("Failed to process cabinet response event: {}", payload, e);
+            // Пробрасываем в DefaultErrorHandler (retry -> DLT), иначе offset не коммитится и партиция стопорится.
+            throw new RuntimeException(e);
         }
     }
 }

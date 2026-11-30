@@ -15,7 +15,8 @@ import java.util.UUID;
 @Table(name = "saga_instances", indexes = {
         @Index(name = "idx_correlation_id", columnList = "correlation_id", unique = true),
         @Index(name = "idx_saga_status", columnList = "status"),
-        @Index(name = "idx_user_id", columnList = "user_id")
+        @Index(name = "idx_user_id", columnList = "user_id"),
+        @Index(name = "idx_saga_status_deadline", columnList = "status, deadline_at")
 })
 @Data
 @Builder
@@ -68,6 +69,19 @@ public class SagaInstance {
 
     @Column(name = "error_message", columnDefinition = "TEXT")
     private String errorMessage;
+
+    /**
+     * Дедлайн ожидания ответа от сервиса на текущем шаге.
+     * Проставляется при каждом диспатче шага (now + step-timeout) и сбрасывается в null
+     * на терминальных статусах (COMPLETED/COMPENSATED/FAILED).
+     */
+    @Column(name = "deadline_at")
+    private Instant deadlineAt;
+
+    /** Оптимистическая блокировка: защита от потери обновлений при конкурентной записи. */
+    @Version
+    @Column(name = "version", nullable = false)
+    private Long version;
 
     @PrePersist
     protected void onCreate() {

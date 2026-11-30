@@ -36,6 +36,8 @@ spring:
       auto-offset-reset: earliest
       enable-auto-commit: false
       max-poll-records: 100
+      properties:
+        spring.json.trusted.packages: "*"
     producer:
       key-serializer: org.apache.kafka.common.serialization.StringSerializer
       value-serializer: org.apache.kafka.common.serialization.StringSerializer
@@ -44,6 +46,7 @@ spring:
       properties:
         linger.ms: 10
         batch.size: 32768
+        enable.idempotence: true
 
   data:
     redis:
@@ -65,7 +68,10 @@ server:
     context-path: /
 
 saga:
+  # Глобальный таймаут ожидания ответа на шаг (дедлайн саги).
   timeout-ms: 120000
+  # Периодичность сканирования просроченных саг (SagaInstanceTimeoutMonitor).
+  timeout-scan-interval-ms: 30000
   max-retries: 3
   topics:
     user-created: ${SAGA_TOPIC_USER_CREATED:user.created}
@@ -95,10 +101,16 @@ saga:
     nutrition-response-dlt: ${SAGA_TOPIC_NUTRITION_RESPONSE_DLT:saga.nutrition.response.DLT}
 
 management:
+  tracing:
+    sampling:
+      probability: 1.0
+  zipkin:
+    tracing:
+      endpoint: ${ZIPKIN_URL:http://localhost:9411/api/v2/spans}
   endpoints:
     web:
       exposure:
-        include: health,info,prometheus,metrics
+        include: health,info,prometheus,metrics,threaddump,heapdump
   endpoint:
     health:
       show-details: always
@@ -109,6 +121,27 @@ management:
       enabled: true
     readinessState:
       enabled: true
+    circuitbreakers:
+      enabled: true
+
+resilience4j:
+  circuitbreaker:
+    instances:
+      sagaService:
+        registerHealthIndicator: true
+        slidingWindowSize: 10
+        minimumNumberOfCalls: 5
+        permittedNumberOfCallsInHalfOpenState: 3
+        waitDurationInOpenState: 5s
+        failureRateThreshold: 50
+        eventConsumerBufferSize: 10
+  retry:
+    instances:
+      sagaService:
+        maxAttempts: 3
+        waitDuration: 1s
+        enableExponentialBackoff: true
+        exponentialBackoffMultiplier: 2
 
 logging:
   level:

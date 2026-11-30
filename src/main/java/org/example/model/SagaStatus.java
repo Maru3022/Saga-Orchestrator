@@ -1,5 +1,7 @@
 package org.example.model;
 
+import java.util.List;
+
 public enum SagaStatus {
     STARTED,
     USER_CREATED,
@@ -14,5 +16,32 @@ public enum SagaStatus {
     COMPLETED,
     COMPENSATING,
     COMPENSATED,
-    FAILED
+    FAILED;
+
+    /** Статусы, в которых сага ждёт ответа от сервиса и имеет активный дедлайн. */
+    private static final List<SagaStatus> AWAITING_RESPONSE = List.of(
+            STARTED, USER_CREATED, NOTIFICATION_SENT, CABINET_CREATED);
+
+    /** Терминальные статусы — любые переходы (компенсация/retry) запрещены. */
+    private static final List<SagaStatus> TERMINAL = List.of(COMPLETED, COMPENSATED, FAILED);
+
+    /** Статусы, из которых запрещены retry и повторная компенсация. */
+    private static final List<SagaStatus> NOT_RETRYABLE = List.of(
+            COMPLETED, COMPENSATED, FAILED, COMPENSATING);
+
+    public boolean isTerminal() {
+        return TERMINAL.contains(this);
+    }
+
+    public static List<SagaStatus> awaitingResponseStatuses() {
+        return AWAITING_RESPONSE;
+    }
+
+    public static List<SagaStatus> terminalStatuses() {
+        return TERMINAL;
+    }
+
+    public static List<SagaStatus> notRetryableStatuses() {
+        return NOT_RETRYABLE;
+    }
 }

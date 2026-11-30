@@ -43,6 +43,14 @@ jobs:
           SPRING_PROFILES_ACTIVE: test
           SPRING_DATA_REDIS_HOST: localhost
           SPRING_DATA_REDIS_PORT: 6379
+      - name: Run Gitleaks
+        uses: gitleaks/gitleaks-action@v2
+        with:
+          args: --verbose --redact
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Dependency Check
+        run: mvn org.owasp:dependency-check-maven:check
       - name: Install kubeconform
         shell: bash
         run: |
@@ -97,8 +105,21 @@ jobs:
         run: |
           image="${IMAGE_NAME,,}"
           docker build --label "org.opencontainers.image.revision=${GITHUB_SHA}" -t "${image}:${GITHUB_SHA}" .
+      - name: Run Trivy vulnerability scanner
+        uses: aquasecurity/trivy-action@master
+        with:
+          image-ref: ghcr.io/${{ github.repository_owner }}/saga-orchestrator:${{ github.sha }}
+          format: 'table'
+          exit-code: '1'
+          ignore-unfixed: true
+          vuln-type: 'os,library'
+          severity: 'CRITICAL,HIGH'
+      - name: Push immutable image
+        id: publish
+        shell: bash
+        run: |
+          image="${IMAGE_NAME,,}"
           push_output="$(docker push "${image}:${GITHUB_SHA}")"
-          printf '%s\n' "$push_output"
           digest="$(printf '%s\n' "$push_output" | awk '/digest: sha256:/ {print $2}' | tail -1)"
           test -n "$digest"
           echo "image=${image}@${digest}" >> "$GITHUB_OUTPUT"

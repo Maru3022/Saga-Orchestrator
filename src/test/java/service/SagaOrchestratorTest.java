@@ -36,9 +36,11 @@ class SagaOrchestratorTest {
         var sagaInstanceRepository = mock(org.example.repository.SagaInstanceRepository.class);
         var kafkaTemplate = mock(org.springframework.kafka.core.KafkaTemplate.class);
         var objectMapper = mock(com.fasterxml.jackson.databind.ObjectMapper.class);
+        var sagaMetrics = mock(org.example.metrics.SagaMetrics.class);
+        var outboxRepository = mock(org.example.repository.OutboxRepository.class);
 
-        orchestrator = new SagaOrchestrator(sagaInstanceRepository, repository, kafkaTemplate, objectMapper,
-            List.of(stepHandler1, stepHandler2), sagaTopicsProperties);
+        orchestrator = new SagaOrchestrator(sagaInstanceRepository, repository, outboxRepository, kafkaTemplate, objectMapper,
+            List.of(stepHandler1, stepHandler2), sagaTopicsProperties, sagaMetrics);
     }
 
     @Test

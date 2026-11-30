@@ -14,7 +14,6 @@ import org.springframework.kafka.listener.ConcurrentMessageListenerContainer;
 import org.springframework.kafka.listener.DeadLetterPublishingRecoverer;
 import org.springframework.kafka.listener.DefaultErrorHandler;
 import org.springframework.kafka.support.KafkaHeaders;
-import org.springframework.kafka.support.converter.JsonMessageConverter;
 import org.springframework.messaging.handler.annotation.support.DefaultMessageHandlerMethodFactory;
 import org.springframework.util.backoff.ExponentialBackOff;
 
@@ -43,7 +42,6 @@ public class SagaMessagingConfig {
         ConcurrentKafkaListenerContainerFactory<String, String> factory =
                 new ConcurrentKafkaListenerContainerFactory<>();
         factory.setConsumerFactory(sagaConsumerFactory);
-        factory.setRecordMessageConverter(new JsonMessageConverter());
         factory.setConcurrency(3);
         factory.getContainerProperties().setAckMode(org.springframework.kafka.listener.ContainerProperties.AckMode.MANUAL_IMMEDIATE);
 
@@ -57,6 +55,9 @@ public class SagaMessagingConfig {
         backOff.setMaxAttempts(3);
 
         DefaultErrorHandler errorHandler = new DefaultErrorHandler(recoverer, backOff);
+        // MANUAL_IMMEDIATE ack mode: без явного коммита восстановленного offset сообщение
+        // будет переотправляться бесконечно, а DLT заполнится дублями.
+        errorHandler.setCommitRecovered(true);
         factory.setCommonErrorHandler(errorHandler);
 
         return factory;
@@ -71,7 +72,10 @@ public class SagaMessagingConfig {
         props.put(ProducerConfig.RETRIES_CONFIG, 3);
         props.put(ProducerConfig.ENABLE_IDEMPOTENCE_CONFIG, true);
         props.put(ProducerConfig.MAX_IN_FLIGHT_REQUESTS_PER_CONNECTION, 1);
-        props.put(ProducerConfig.COMPRESSION_TYPE_CONFIG, "snappy");
+        // gzip вместо snappy: snappy требует native-библиотеку под glibc и падает на alpine (musl)
+        // с UnsatisfiedLinkError (ld-linux-x86-64.so.2), из-за чего producer не мог отправить
+        // компенсационные сообщения саги. gzip — чистая Java (JDK Deflater), libc-независим.
+        props.put(ProducerConfig.COMPRESSION_TYPE_CONFIG, "gzip");
         return new DefaultKafkaProducerFactory<>(props);
     }
 

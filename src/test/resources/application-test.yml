@@ -45,6 +45,15 @@ eureka:
     register-with-eureka: false
     fetch-registry: false
 
+# В тестах фоновое сканирование просроченных саг отключаем: сценарии timeout
+# проверяются детерминированно, вызовом SagaInstanceTimeoutMonitor.scanOverdueSagas().
+saga:
+  timeout-ms: 120000
+  timeout-scan-interval-ms: 3600000
+  max-retries: 3
+  outbox:
+    publish-delay-ms: 3600000
+
 management:
   endpoints:
     web:

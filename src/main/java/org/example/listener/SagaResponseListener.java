@@ -53,6 +53,8 @@ public class SagaResponseListener {
 
         } catch (Exception e) {
             log.error("Failed to process saga response: {}", rawMessage, e);
+            // Пробрасываем в DefaultErrorHandler (retry -> DLT), иначе offset не коммитится и партиция стопорится.
+            throw new RuntimeException(e);
         }
     }
 

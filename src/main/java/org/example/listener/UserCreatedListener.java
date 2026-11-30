@@ -47,6 +47,9 @@ public class UserCreatedListener {
 
         } catch (Exception e) {
             log.error("Failed to process user.created event: {}", payload, e);
+            // Пробрасываем в DefaultErrorHandler: retry (backoff x3) -> DLT + commit.
+            // Без rethrow poison-сообщение не ack-ается и навсегда стопорит партицию.
+            throw new RuntimeException(e);
         }
     }
 }
