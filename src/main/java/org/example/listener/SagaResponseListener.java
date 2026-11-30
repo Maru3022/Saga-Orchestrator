@@ -8,6 +8,7 @@ import org.example.model.SagaEvent;
 import org.example.model.SagaResponseEvent;
 import org.example.service.SagaOrchestrator;
 import org.springframework.kafka.annotation.KafkaListener;
+import org.springframework.kafka.support.Acknowledgment;
 import org.springframework.stereotype.Component;
 
 import java.util.HashMap;
@@ -32,7 +33,7 @@ public class SagaResponseListener {
             containerFactory = "sagaKafkaListenerContainerFactory",
             groupId = "saga-orchestrator-group"
     )
-    public void onResponse(String rawMessage) {
+    public void onResponse(String rawMessage, Acknowledgment ack) {
         try {
             SagaResponseEvent response = objectMapper.readValue(rawMessage, SagaResponseEvent.class);
             log.info("Received saga response: sagaId={}, step={}, status={}",
@@ -50,6 +51,7 @@ public class SagaResponseListener {
             );
 
             sagaOrchestrator.handleEvent(sagaEvent);
+            ack.acknowledge();
 
         } catch (Exception e) {
             log.error("Failed to process saga response: {}", rawMessage, e);
