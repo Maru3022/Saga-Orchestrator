@@ -192,6 +192,8 @@ class SagaOrchestratorTest {
         org.junit.jupiter.api.Assertions.assertEquals(SagaState.STATUS_COMPENSATING, state.getStatus());
         org.junit.jupiter.api.Assertions.assertEquals("NUTRITION", state.getCurrentStep());
         org.junit.jupiter.api.Assertions.assertEquals(Map.of("key", "response", "programId", "p-1"), state.getPayload());
+        verify(stepHandler2).processRollback(org.mockito.ArgumentMatchers.argThat(e ->
+                Map.of("key", "response", "programId", "p-1").equals(e.getData())));
         verify(repository).unlock("saga-6");
     }
 }

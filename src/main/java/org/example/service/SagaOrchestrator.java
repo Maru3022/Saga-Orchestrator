@@ -232,24 +232,23 @@ public class SagaOrchestrator {
                 return;
             }
             String failedStep = failedEvent != null ? failedEvent.getStepName() : state.getCurrentStep();
-            SagaEvent sagaEvent = failedEvent != null ? failedEvent
-                    : new SagaEvent(sagaId, failedStep, "TIMEOUT", state.getPayload());
             log.warn("Compensating saga state {} at step {}: {}", sagaId, failedStep, reason);
 
             state.setStatus(SagaState.STATUS_COMPENSATING);
             state.setFailureReason(reason);
             state.setCurrentStep(failedStep);
-            if (sagaEvent.getData() != null && !sagaEvent.getData().isEmpty()) {
+            if (failedEvent != null && failedEvent.getData() != null && !failedEvent.getData().isEmpty()) {
                 Map<String, Object> merged = new HashMap<>();
                 if (state.getPayload() != null) {
                     merged.putAll(state.getPayload());
                 }
-                merged.putAll(sagaEvent.getData());
+                merged.putAll(failedEvent.getData());
                 state.setPayload(merged);
             }
             sagaStateRepository.save(state);
 
-            rollbackFailedStep(failedStep, sagaEvent);
+            String status = failedEvent != null ? failedEvent.getStatus() : "TIMEOUT";
+            rollbackFailedStep(failedStep, new SagaEvent(sagaId, failedStep, status, state.getPayload()));
 
             state.setStatus(SagaState.STATUS_FAILED);
             sagaStateRepository.save(state);
