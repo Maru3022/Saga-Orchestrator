@@ -110,10 +110,11 @@ management:
   endpoints:
     web:
       exposure:
-        include: health,info,prometheus,metrics,threaddump,heapdump
+        include: health,prometheus
   endpoint:
     health:
-      show-details: always
+      show-details: never
+      show-components: never
       probes:
         enabled: true
   health:
