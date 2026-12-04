@@ -1,7 +1,7 @@
 name: CI/CD
 on:
   pull_request:
-    branches: [main, fix/stage-1]
+    branches: [main, fix/stage-1, fix/trust-boundary-hardening-stage1]
   push:
     branches: [main]
   workflow_dispatch:
@@ -50,7 +50,15 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       - name: Dependency Check
-        run: mvn org.owasp:dependency-check-maven:check
+        env:
+          NVD_API_KEY: ${{ secrets.NVD_API_KEY }}
+        shell: bash
+        run: |
+          if [[ -z "${NVD_API_KEY}" ]]; then
+            echo "::error::Required repository Actions secret NVD_API_KEY is unavailable; Dependency Check cannot run."
+            exit 1
+          fi
+          mvn -B -ntp -DnvdApiKeyEnvironmentVariable=NVD_API_KEY org.owasp:dependency-check-maven:13.0.0:check
       - name: Install kubeconform
         shell: bash
         run: |
