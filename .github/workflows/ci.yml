@@ -1,7 +1,7 @@
 name: CI/CD
 on:
   pull_request:
-    branches: [main]
+    branches: [main, fix/stage-1]
   push:
     branches: [main]
   workflow_dispatch:
@@ -100,7 +100,7 @@ jobs:
       - name: Log in to GHCR
         run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
       - name: Build and publish immutable image
-        id: publish
+        id: build-image
         shell: bash
         run: |
           image="${IMAGE_NAME,,}"
