@@ -89,7 +89,7 @@ saga:
     notification-send-dlt: ${SAGA_TOPIC_NOTIFICATION_SEND_DLT:saga.notification.send.DLT}
     cabinet-create-dlt: ${SAGA_TOPIC_CABINET_CREATE_DLT:saga.cabinet.create.DLT}
     nutrition-calculate-dlt: ${SAGA_TOPIC_NUTRITION_CALCULATE_DLT:saga.nutrition.calculate.DLT}
-    user-created-dlt: ${SAGA_TOPIC_USER_CREATED_DLT:saga.user.created.DLT}
+    user-created-dlt: ${SAGA_TOPIC_USER_CREATED_DLT:user.created.DLT}
     notification-response-dlt: ${SAGA_TOPIC_NOTIFICATION_RESPONSE_DLT:saga.notification.response.DLT}
     cabinet-response-dlt: ${SAGA_TOPIC_CABINET_RESPONSE_DLT:saga.cabinet.response.DLT}
     nutrition-response-dlt: ${SAGA_TOPIC_NUTRITION_RESPONSE_DLT:saga.nutrition.response.DLT}
