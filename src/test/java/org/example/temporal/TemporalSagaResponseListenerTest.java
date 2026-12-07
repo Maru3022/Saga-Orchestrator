@@ -7,6 +7,7 @@ import io.temporal.client.WorkflowNotFoundException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.example.model.SagaResponseEvent;
+import org.springframework.kafka.support.Acknowledgment;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -68,6 +69,29 @@ class TemporalSagaResponseListenerTest {
 
         assertThrows(IllegalStateException.class,
                 () -> listener.onResponse(response("temporal-operation-1", "TRAINING", "SUCCESS")));
+    }
+
+    @Test
+    void acknowledgesKafkaResponseAfterSuccessfulProcessing() {
+        Acknowledgment acknowledgment = mock(Acknowledgment.class);
+
+        listener.onKafkaResponse(
+                response("temporal-operation-1", "TRAINING", "SUCCESS"), acknowledgment);
+
+        verify(acknowledgment).acknowledge();
+    }
+
+    @Test
+    void doesNotAcknowledgeResponseWhenTemporalSignalFails() {
+        Acknowledgment acknowledgment = mock(Acknowledgment.class);
+        doThrow(new IllegalStateException("Temporal unavailable"))
+                .when(workflow).receiveOutcome(any(StepOutcomeSignal.class));
+
+        assertThrows(IllegalStateException.class,
+                () -> listener.onKafkaResponse(
+                        response("temporal-operation-1", "TRAINING", "SUCCESS"),
+                        acknowledgment));
+        verify(acknowledgment, never()).acknowledge();
     }
 
     @Test

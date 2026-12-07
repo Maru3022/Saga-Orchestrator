@@ -137,6 +137,14 @@ mvn spring-boot:run
 
 Сервис поднимется на `localhost:8090`, health/metrics — `/actuator/health`, `/actuator/prometheus`.
 
+### Сквозной процесс CreateProgram через Temporal
+
+Для нового процесса используйте профиль `temporal`: он включает Temporal Worker. При активном профиле `POST /api/v1/sagas/create-program` запускает Temporal workflow, а не legacy `SagaOrchestrator`; для совместимости также доступен `POST /api/v1/sagas/temporal/create-program`. В обоих случаях требуется `X-User-Id` и стабильный `Idempotency-Key`. При отключённом Temporal основной endpoint сохраняет legacy-поведение.
+
+Запустите Temporal Server, Kafka и Redis, задайте `SPRING_PROFILES_ACTIVE=temporal` и `TEMPORAL_ADDRESS` (по умолчанию `127.0.0.1:7233`), затем запустите сервис. Temporal хранит прогресс `TRAINING → NUTRITION → NOTIFICATION`, повторяет временные ошибки публикации команд и компенсирует только шаги с подтверждённым успехом. Если результат шага неизвестен, workflow сохраняет `UNKNOWN` и не делает небезопасную компенсацию; состояние шагов доступно через Temporal workflow queries.
+
+`CreateProgramKafkaWorkflowIT` проверяет реальный Kafka round-trip с embedded broker, Temporal workflow, командами и ответами тестового participant adapter. Она проверяет повторную команду, временный отказ публикации и отказ шага с компенсацией; это не заменяет запуск полного набора реальных бизнес-сервисов.
+
 ## Связанные репозитории
 
 - [Training_Notification](https://github.com/Maru3022/Training_Notification) — шаг `NOTIFICATION` саги создания пользователя
