@@ -44,7 +44,7 @@ public class SagaController {
     @PostMapping("/temporal/create-program")
     public ResponseEntity<Map<String, String>> startTemporalCreateProgram(
             @RequestHeader("X-User-Id") String userId,
-            @RequestHeader("Idempotency-Key") String idempotencyKey,
+            @RequestHeader(value = "Idempotency-Key", required = false) String idempotencyKey,
             @RequestBody Map<String, Object> payload) {
         if (workflowClient.isEmpty()) {
             return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
@@ -100,8 +100,13 @@ public class SagaController {
     }
 
     @PostMapping("/create-program")
-    public ResponseEntity<SagaState> createProgram(@RequestHeader("X-User-Id") String userId,
-                                                   @RequestBody Map<String, Object> payload) {
+    public ResponseEntity<?> createProgram(@RequestHeader("X-User-Id") String userId,
+                                           @RequestHeader(value = "Idempotency-Key", required = false)
+                                                   String idempotencyKey,
+                                           @RequestBody Map<String, Object> payload) {
+        if (workflowClient.isPresent()) {
+            return startTemporalCreateProgram(userId, idempotencyKey, payload);
+        }
         SagaState state = orchestrator.startSaga(SagaOrchestrator.SAGA_TYPE, payload, userId);
         return ResponseEntity.status(HttpStatus.ACCEPTED).body(state);
     }

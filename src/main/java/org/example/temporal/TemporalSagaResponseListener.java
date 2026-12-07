@@ -6,6 +6,7 @@ import io.temporal.client.WorkflowNotFoundException;
 import org.example.model.SagaResponseEvent;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.kafka.annotation.KafkaListener;
+import org.springframework.kafka.support.Acknowledgment;
 import org.springframework.stereotype.Component;
 import lombok.extern.slf4j.Slf4j;
 
@@ -32,6 +33,11 @@ public class TemporalSagaResponseListener {
             },
             containerFactory = "sagaKafkaListenerContainerFactory",
             groupId = "temporal-outcome-group")
+    public void onKafkaResponse(String rawMessage, Acknowledgment acknowledgment) {
+        onResponse(rawMessage);
+        acknowledgment.acknowledge();
+    }
+
     public void onResponse(String rawMessage) {
         try {
             SagaResponseEvent response = objectMapper.readValue(rawMessage, SagaResponseEvent.class);
@@ -66,6 +72,9 @@ public class TemporalSagaResponseListener {
                             + response.getSagaId().substring("temporal-".length()));
             try {
                 workflow.receiveOutcome(outcome);
+                log.debug("Delivered Temporal outcome sagaId={} step={} operation={} status={} commandId={}",
+                        outcome.getSagaId(), outcome.getStep(), outcome.getOperation(),
+                        outcome.getStatus(), outcome.getCommandId());
             } catch (WorkflowNotFoundException e) {
                 log.info("Ignoring late Temporal outcome for completed or expired workflowId={}",
                         "fitflow-create-program-"

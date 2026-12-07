@@ -1,2 +1,3 @@
 temporal:
+  enabled: true
   address: ${TEMPORAL_ADDRESS:127.0.0.1:7233}
