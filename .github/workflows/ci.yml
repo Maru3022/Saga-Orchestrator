@@ -1,7 +1,7 @@
 name: CI/CD
 on:
   pull_request:
-    branches: [main]
+    branches: [main, feat/temporal-program-e2e]
   push:
     branches: [main]
   workflow_dispatch:
