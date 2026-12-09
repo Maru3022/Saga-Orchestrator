@@ -76,24 +76,24 @@ jobs:
         shell: bash
         run: |
           set +e
-          docker run --rm -v "${{ github.workspace }}:/repo" aquasec/trivy:0.69.2 fs \
+          docker run --rm -v "${{ github.workspace }}:/repo" -v "$RUNNER_TEMP:/output" aquasec/trivy:0.69.2 fs \
             --scanners vuln,secret,misconfig --severity CRITICAL,HIGH --exit-code 1 \
-            --format json --output $RUNNER_TEMP/trivy-results.json /repo
+            --format json --output /output/trivy-results.json /repo
           status=$?
           set -e
-          if [ -s $RUNNER_TEMP/trivy-results.json ]; then
+          if [ -s "$RUNNER_TEMP/trivy-results.json" ]; then
             jq -r '.Results[]? | .Target as $target | .Vulnerabilities[]? |
               ["VULN", .VulnerabilityID, .PkgName, .InstalledVersion,
                (.FixedVersion // "no-fixed-version"), .Severity, $target] | @tsv' \
-              $RUNNER_TEMP/trivy-results.json | sed 's/^/Trivy finding: /'
+              "$RUNNER_TEMP/trivy-results.json" | sed 's/^/Trivy finding: /'
             jq -r '.Results[]? | .Target as $target | .Misconfigurations[]? |
               ["MISCONFIG", .ID, .Title, .Severity, $target,
                (.CauseMetadata.StartLine // 0)] | @tsv' \
-              $RUNNER_TEMP/trivy-results.json | sed 's/^/Trivy finding: /'
+              "$RUNNER_TEMP/trivy-results.json" | sed 's/^/Trivy finding: /'
             jq -r '.Results[]? | .Target as $target | .Secrets[]? |
               ["SECRET", .RuleID, .Title, .Severity, $target,
                (.StartLine // 0)] | @tsv' \
-              $RUNNER_TEMP/trivy-results.json | sed 's/^/Trivy finding: /'
+              "$RUNNER_TEMP/trivy-results.json" | sed 's/^/Trivy finding: /'
           fi
-          rm -f $RUNNER_TEMP/trivy-results.json
+          rm -f "$RUNNER_TEMP/trivy-results.json"
           exit "$status"
