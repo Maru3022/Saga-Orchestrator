@@ -48,15 +48,21 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           fetch-depth: 0
-      - name: Scan git history with redacted findings
+      - name: Scan git history and report redacted finding locations
         shell: bash
         run: |
           set +e
-          docker run --rm --user "$(id -u):$(id -g)" -v "${{ github.workspace }}:/repo" \
+          docker run --rm --user "$(id -u):$(id -g)" \
+            -v "${{ github.workspace }}:/repo" -v "$RUNNER_TEMP:/output" \
             zricethezav/gitleaks:v8.30.0 detect --source=/repo --log-opts=HEAD \
-            --redact=100 --exit-code=1
+              --redact=100 --report-format=json --report-path=/output/gitleaks-report.json \
+              --exit-code=1
           status=$?
           set -e
+          if [ -s "$RUNNER_TEMP/gitleaks-report.json" ]; then
+            jq -r '.[] | [.RuleID, .File, .StartLine, .Commit, .Fingerprint] | @tsv' \
+              "$RUNNER_TEMP/gitleaks-report.json" | sed 's/^/Gitleaks finding: /'
+          fi
           exit "$status"
 
   vulnerability-scan:
