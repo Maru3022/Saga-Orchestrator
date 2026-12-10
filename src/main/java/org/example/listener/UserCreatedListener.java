@@ -32,12 +32,13 @@ public class UserCreatedListener {
             @Header(KafkaHeaders.RECEIVED_PARTITION) int partition,
             @Header(KafkaHeaders.OFFSET) long offset,
             Acknowledgment ack) {
+        String correlationId = null;
         try {
             UserCreatedEvent event = objectMapper.readValue(payload, UserCreatedEvent.class);
-            String correlationId = event.getCorrelationId();
+            correlationId = event.getCorrelationId();
             
-            log.info("User created event received - correlationId={}, userId={}, email={}, partition={}, offset={}",
-                    correlationId, event.getUserId(), event.getEmail(), partition, offset);
+            log.info("User created event received - correlationId={}, partition={}, offset={}",
+                    correlationId, partition, offset);
 
             sagaOrchestrator.startSaga(event);
             
@@ -46,7 +47,8 @@ public class UserCreatedListener {
             log.info("User created event processed successfully - correlationId={}", correlationId);
 
         } catch (Exception e) {
-            log.error("Failed to process user.created event: {}", payload, e);
+            log.error("Failed to process user.created event - correlationId={}, partition={}, offset={}, errorType={}",
+                    correlationId, partition, offset, e.getClass().getSimpleName());
         }
     }
 }

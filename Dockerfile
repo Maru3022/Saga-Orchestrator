@@ -10,12 +10,12 @@ COPY pom.xml .
 COPY src ./src
 
 # Build the application
-RUN mvn clean package -DskipTests
+RUN mvn -B -ntp -Dmaven.wagon.http.retryHandler.count=5 -Dmaven.wagon.http.retryHandler.requestSentEnabled=true clean package -DskipTests
 
 # Runtime stage
 FROM eclipse-temurin:17-jre-alpine
 
-RUN apk add --no-cache libstdc++ gcompat
+RUN apk add --no-cache libstdc++ gcompat && apk upgrade --no-cache
 
 WORKDIR /app
 
