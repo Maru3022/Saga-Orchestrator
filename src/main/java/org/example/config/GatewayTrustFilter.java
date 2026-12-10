@@ -38,8 +38,8 @@ public class GatewayTrustFilter extends OncePerRequestFilter {
             return false;
         }
         String path = request.getRequestURI();
-        return "/actuator/health".equals(path)
-                || path.startsWith("/actuator/health/")
+        return "/actuator/health/liveness".equals(path)
+                || "/actuator/health/readiness".equals(path)
                 || "/actuator/prometheus".equals(path);
     }
 
