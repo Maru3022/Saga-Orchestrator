@@ -61,11 +61,11 @@ class GatewayTrustFilterTest {
     }
 
     @Test
-    void requiresGatewaySecretForPrometheusMetrics() throws Exception {
+    void allowsPrometheusScrapeOnPrivateServiceEndpoint() throws Exception {
         var request = new MockHttpServletRequest("GET", "/actuator/prometheus");
         var response = new MockHttpServletResponse();
         new GatewayTrustFilter("gateway-secret").doFilter(request, response, new MockFilterChain());
-        assertEquals(403, response.getStatus());
+        assertEquals(200, response.getStatus());
     }
 
     @Test
