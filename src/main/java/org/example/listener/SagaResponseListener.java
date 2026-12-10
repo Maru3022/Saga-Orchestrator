@@ -33,10 +33,12 @@ public class SagaResponseListener {
             groupId = "saga-orchestrator-group"
     )
     public void onResponse(String rawMessage) {
+        String sagaId = null;
         try {
             SagaResponseEvent response = objectMapper.readValue(rawMessage, SagaResponseEvent.class);
+            sagaId = response.getSagaId();
             log.info("Received saga response: sagaId={}, step={}, status={}",
-                    response.getSagaId(), response.getStep(), response.getStatus());
+                    sagaId, response.getStep(), response.getStatus());
 
             Map<String, Object> data = response.getData() != null
                     ? new HashMap<>(response.getData())
@@ -52,7 +54,8 @@ public class SagaResponseListener {
             sagaOrchestrator.handleEvent(sagaEvent);
 
         } catch (Exception e) {
-            log.error("Failed to process saga response: {}", rawMessage, e);
+            log.error("Failed to process saga response - sagaId={}, errorType={}",
+                    sagaId, e.getClass().getSimpleName());
         }
     }
 
