@@ -40,7 +40,7 @@ public class GatewayTrustFilter extends OncePerRequestFilter {
         String path = request.getRequestURI();
         return "/actuator/health/liveness".equals(path)
                 || "/actuator/health/readiness".equals(path)
-;
+                || "/actuator/prometheus".equals(path);
     }
 
     private boolean trusted(String supplied) {
