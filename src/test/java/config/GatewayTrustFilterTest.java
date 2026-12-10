@@ -45,6 +45,14 @@ class GatewayTrustFilterTest {
     }
 
     @Test
+    void allowsMinimalEurekaHealthCheck() throws Exception {
+        var request = new MockHttpServletRequest("GET", "/actuator/health");
+        var response = new MockHttpServletResponse();
+        new GatewayTrustFilter("gateway-secret").doFilter(request, response, new MockFilterChain());
+        assertEquals(200, response.getStatus());
+    }
+
+    @Test
     void doesNotExemptOtherHealthDetailsPaths() throws Exception {
         var request = new MockHttpServletRequest("GET", "/actuator/health/db");
         var response = new MockHttpServletResponse();
