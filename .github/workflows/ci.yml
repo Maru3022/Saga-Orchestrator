@@ -1,7 +1,7 @@
 name: CI/CD
 on:
   pull_request:
-    branches: [main, feat/temporal-program-e2e, security/k8s-runtime-hardening]
+    branches: [main, feat/temporal-program-e2e, security/k8s-runtime-hardening, security/patch-spring-jackson]
   push:
     branches: [main]
   workflow_dispatch:
@@ -102,4 +102,3 @@ jobs:
           digest="$(printf '%s\n' "$push_output" | awk '/digest: sha256:/ {print $2}' | tail -1)"
           test -n "$digest"
           echo "image=${image}@${digest}" >> "$GITHUB_OUTPUT"
-
