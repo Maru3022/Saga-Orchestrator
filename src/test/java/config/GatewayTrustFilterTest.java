@@ -53,6 +53,32 @@ class GatewayTrustFilterTest {
     }
 
     @Test
+    void requiresGatewaySecretForPrometheusMetrics() throws Exception {
+        var request = new MockHttpServletRequest("GET", "/actuator/prometheus");
+        var response = new MockHttpServletResponse();
+        new GatewayTrustFilter("gateway-secret").doFilter(request, response, new MockFilterChain());
+        assertEquals(403, response.getStatus());
+    }
+
+    @Test
+    void allowsPrometheusMetricsWithGatewaySecret() throws Exception {
+        var request = new MockHttpServletRequest("GET", "/actuator/prometheus");
+        request.addHeader("X-Internal-Gateway-Secret", "gateway-secret");
+        var response = new MockHttpServletResponse();
+        new GatewayTrustFilter("gateway-secret").doFilter(request, response, new MockFilterChain());
+        assertEquals(200, response.getStatus());
+    }
+
+    @Test
+    void rejectsAllProtectedRequestsWhenGatewaySecretIsNotConfigured() throws Exception {
+        var request = new MockHttpServletRequest("GET", "/api/private");
+        request.addHeader("X-Internal-Gateway-Secret", "anything");
+        var response = new MockHttpServletResponse();
+        new GatewayTrustFilter("").doFilter(request, response, new MockFilterChain());
+        assertEquals(403, response.getStatus());
+    }
+
+    @Test
     void doesNotExemptNonGetHealthRequests() throws Exception {
         var request = new MockHttpServletRequest("POST", "/actuator/health");
         var response = new MockHttpServletResponse();
