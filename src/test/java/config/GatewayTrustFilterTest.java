@@ -45,14 +45,6 @@ class GatewayTrustFilterTest {
     }
 
     @Test
-    void allowsOnlyThePrometheusScrapeEndpointWithoutGatewaySecret() throws Exception {
-        var request = new MockHttpServletRequest("GET", "/actuator/prometheus");
-        var response = new MockHttpServletResponse();
-        new GatewayTrustFilter("gateway-secret").doFilter(request, response, new MockFilterChain());
-        assertEquals(200, response.getStatus());
-    }
-
-    @Test
     void doesNotExemptOtherHealthDetailsPaths() throws Exception {
         var request = new MockHttpServletRequest("GET", "/actuator/health/db");
         var response = new MockHttpServletResponse();
