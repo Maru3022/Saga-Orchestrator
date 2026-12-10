@@ -45,6 +45,14 @@ class GatewayTrustFilterTest {
     }
 
     @Test
+    void doesNotExemptOtherHealthDetailsPaths() throws Exception {
+        var request = new MockHttpServletRequest("GET", "/actuator/health/db");
+        var response = new MockHttpServletResponse();
+        new GatewayTrustFilter("gateway-secret").doFilter(request, response, new MockFilterChain());
+        assertEquals(403, response.getStatus());
+    }
+
+    @Test
     void doesNotExemptNonGetHealthRequests() throws Exception {
         var request = new MockHttpServletRequest("POST", "/actuator/health");
         var response = new MockHttpServletResponse();
