@@ -39,10 +39,8 @@ public class GatewayTrustFilter extends OncePerRequestFilter {
         }
         String path = request.getRequestURI();
         return "/actuator/health/liveness".equals(path)
-                || "/actuator/health/readiness".equals(path)
-                ;
+                || "/actuator/health/readiness".equals(path);
     }
-
     private boolean trusted(String supplied) {
         return supplied != null && !expectedSecret.isBlank() && MessageDigest.isEqual(
                 expectedSecret.getBytes(StandardCharsets.UTF_8), supplied.getBytes(StandardCharsets.UTF_8));
