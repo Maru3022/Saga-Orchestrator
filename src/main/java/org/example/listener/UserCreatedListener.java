@@ -30,9 +30,10 @@ public class UserCreatedListener {
             @Header(KafkaHeaders.RECEIVED_PARTITION) int partition,
             @Header(KafkaHeaders.OFFSET) long offset,
             Acknowledgment ack) {
+        String correlationId = null;
         try {
             UserCreatedEvent event = objectMapper.readValue(payload, UserCreatedEvent.class);
-            String correlationId = event.getCorrelationId();
+            correlationId = event.getCorrelationId();
             
             log.info("User created event received - correlationId={}, userId={}, partition={}, offset={}",
                     correlationId, event.getUserId(), partition, offset);
