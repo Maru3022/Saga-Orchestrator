@@ -732,7 +732,8 @@ public class SagaOrchestrator {
     private void sendStepCommand(UUID sagaId, String topic, String correlationId, String message) {
         runAfterCommit(() -> {
             try {
-                kafkaTemplate.send(topic, correlationId, message);
+                kafkaTemplate.send(topic, correlationId, message)
+                        .get(kafkaSendTimeoutMs, TimeUnit.MILLISECONDS);
             } catch (Exception e) {
                 log.error("Failed to send step command - correlationId={}, topic={}", correlationId, topic, e);
                 requiresNew().executeWithoutResult(status -> sagaInstanceRepository.findById(sagaId)
