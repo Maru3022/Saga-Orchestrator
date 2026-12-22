@@ -3,7 +3,6 @@ package org.example.listener;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.example.config.SagaTopicsProperties;
 import org.example.model.UserCreatedEvent;
 import org.example.service.SagaOrchestrator;
 import org.springframework.kafka.annotation.KafkaListener;
@@ -20,7 +19,6 @@ public class UserCreatedListener {
 
     private final SagaOrchestrator sagaOrchestrator;
     private final ObjectMapper objectMapper;
-    private final SagaTopicsProperties topics;
 
     @KafkaListener(
             topics = "#{@sagaTopicsProperties.userCreated}",
@@ -32,12 +30,13 @@ public class UserCreatedListener {
             @Header(KafkaHeaders.RECEIVED_PARTITION) int partition,
             @Header(KafkaHeaders.OFFSET) long offset,
             Acknowledgment ack) {
+        String correlationId = null;
         try {
             UserCreatedEvent event = objectMapper.readValue(payload, UserCreatedEvent.class);
-            String correlationId = event.getCorrelationId();
+            correlationId = event.getCorrelationId();
             
-            log.info("User created event received - correlationId={}, userId={}, email={}, partition={}, offset={}",
-                    correlationId, event.getUserId(), event.getEmail(), partition, offset);
+            log.info("User created event received - correlationId={}, userId={}, partition={}, offset={}",
+                    correlationId, event.getUserId(), partition, offset);
 
             sagaOrchestrator.startSaga(event);
             
@@ -46,7 +45,9 @@ public class UserCreatedListener {
             log.info("User created event processed successfully - correlationId={}", correlationId);
 
         } catch (Exception e) {
-            log.error("Failed to process user.created event: {}", payload, e);
+            log.error("Failed to process user.created event - correlationId={}, partition={}, offset={}",
+                    correlationId, partition, offset, e);
+            throw new IllegalStateException("Failed to process user.created event", e);
         }
     }
 }
