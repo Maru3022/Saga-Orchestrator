@@ -27,6 +27,8 @@
         <lombok.version>1.18.42</lombok.version>
         <jacoco.version>0.8.12</jacoco.version>
         <temporal.version>1.41.1</temporal.version>
+            <httpclient5.version>5.6.4</httpclient5.version>
+            <tomcat.version>11.0.29</tomcat.version>
     </properties>
 
     <dependencies>
