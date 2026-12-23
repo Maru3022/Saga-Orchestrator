@@ -89,10 +89,12 @@ sequenceDiagram
 
 ## 🔌 HTTP API
 
-| Метод | Endpoint | Назначение |
+| Метод | Endpoint | Назначение / доступ |
 |---|---|---|
-| POST | /saga/create-program | Запустить generic CREATE_PROGRAM flow; возвращает 202 Accepted |
-| GET | /saga/{sagaId} | Получить состояние Saga из Redis |
+| POST | `/api/v1/sagas/create-program` | Запустить generic CREATE_PROGRAM flow; возвращает 202 Accepted |
+| GET | `/api/v1/sagas/{sagaId}` | Получить состояние Saga; требуется `X-User-Id` владельца |
+
+Оба маршрута объявлены под префиксом `/api/v1/sagas`. Запросы должны проходить через доверенный API Gateway; контроллер сверяет `X-User-Id` с владельцем процесса.
 
 ## 📨 Kafka topics
 
