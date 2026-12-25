@@ -1,153 +1,126 @@
-# Saga Orchestrator
+<div align="center">
 
-Центральный оркестратор распределённых транзакций fitness-платформы. Координирует многошаговый процесс создания пользователя (уведомление → личный кабинет → расчёт питания) по паттерну orchestration-based Saga: рассылает команды шагам через Kafka, отслеживает их ответы, делает retry с компенсацией при сбоях и следит за зависшими сагами по таймауту.
+# 🔁 Saga Orchestrator
 
-![Java](https://img.shields.io/badge/Java-17-orange?logo=openjdk)
-![Spring Boot](https://img.shields.io/badge/Spring%20Boot-3.2.5-brightgreen?logo=springboot)
-![Spring Cloud](https://img.shields.io/badge/Spring%20Cloud-2023.0.2-6DB33F?logo=spring)
-![Kafka](https://img.shields.io/badge/Apache%20Kafka-spring--kafka-black?logo=apachekafka)
-![PostgreSQL](https://img.shields.io/badge/PostgreSQL-Flyway-336791?logo=postgresql)
-![Redis](https://img.shields.io/badge/Redis-saga%20state-DC382D?logo=redis)
-![Eureka](https://img.shields.io/badge/Discovery-Eureka%20Client-blue)
+**Координация распределённых бизнес-процессов FitFlow**
 
-## Что делает сервис
+[![Java](https://img.shields.io/badge/Java-17-orange?logo=openjdk)](https://openjdk.org/)
+[![Spring Boot](https://img.shields.io/badge/Spring%20Boot-4.0.10-brightgreen?logo=springboot)](https://spring.io/projects/spring-boot)
+[![Spring Cloud](https://img.shields.io/badge/Spring%20Cloud-2025.1.5-6DB33F?logo=spring)](https://spring.io/projects/spring-cloud)
+[![Kafka](https://img.shields.io/badge/Kafka-event%20orchestration-231F20?logo=apachekafka)](https://kafka.apache.org/)
+[![PostgreSQL](https://img.shields.io/badge/PostgreSQL-state-4169E1?logo=postgresql)](https://www.postgresql.org/)
+[![Redis](https://img.shields.io/badge/Redis-state%20cache-DC382D?logo=redis)](https://redis.io/)
+[![CI](https://github.com/Maru3022/Saga-Orchestrator/actions/workflows/ci.yml/badge.svg?branch=security%2Ffitflow-runtime-cve-patch-20261222)](https://github.com/Maru3022/Saga-Orchestrator/actions/workflows/ci.yml)
+[![Security](https://github.com/Maru3022/Saga-Orchestrator/actions/workflows/security.yml/badge.svg?branch=security%2Ffitflow-runtime-cve-patch-20261222)](https://github.com/Maru3022/Saga-Orchestrator/actions/workflows/security.yml)
 
-- Запускает сагу `CREATE_PROGRAM` по событию `user.created`: последовательно отправляет команды на отправку уведомления, создание личного кабинета и расчёт КБЖУ, продвигая состояние `SagaInstance` через `STARTED → USER_CREATED → NOTIFICATION_SENT → CABINET_CREATED → COMPLETED`.
-- Параллельно поддерживает второй, более общий механизм саги — динамическую цепочку `List<StepHandler>` (`UserStepHandler → NotificationStepHandler → TrainsStepHandler → NutritionStepHandler`), которая запускается через REST (`POST /saga/create-program`) и хранит состояние в Redis, а не в PostgreSQL.
-- При неуспехе шага выполняет до `maxRetries` (по умолчанию 3) повторов того же шага, а после исчерпания ретраев — компенсацию в обратном порядке (`DELETE_CABINET → CANCEL_NOTIFICATION → DELETE_USER`).
-- Гарантирует идемпотентность старта саги по `correlationId` (`existsByCorrelationId`), чтобы повторная доставка события `user.created` не создавала вторую parallel-сагу для того же пользователя.
-- Фоновый монитор (`SagaTimeoutMonitor`, каждые 30 секунд) находит саги, зависшие дольше `saga.timeout-ms` (по умолчанию 120 секунд), и принудительно переводит их в `FAILED`/`COMPENSATING`.
-- Регистрируется в Eureka и публикует health/metrics для Prometheus.
+[FitFlow overview](https://github.com/Maru3022/project-hub) · [Actions](https://github.com/Maru3022/Saga-Orchestrator/actions) · [Открытый PR](https://github.com/Maru3022/Saga-Orchestrator/pull/15)
 
-## Архитектура
+</div>
 
-```text
-                         Kafka: user.created
-                                |
-                                v
-                     +---------------------+
-                     |  UserCreatedListener |
-                     +----------+----------+
-                                |
-                                v
-                     +----------------------+        PostgreSQL
-                     |   SagaOrchestrator    |<-----> saga_instances
-                     |  (event-driven path)  |        (Flyway-managed)
-                     +----------+-----------+
-                                |
-        saga.notification.send | saga.cabinet.create | saga.nutrition.calculate
-                                v
-       +-------------------+  +----------------+  +----------------------+
-       | Training_          |  | (Cabinet       |  | Training-Nutrition   |
-       | Notification       |  |  service - вне |  |                      |
-       +-------------------+  |  периметра)     |  +----------------------+
-                                +----------------+
-                                |
-        saga.notification.response / saga.cabinet.response / saga.nutrition.response
-                                v
-                     +----------------------+
-                     |   SagaOrchestrator    |
-                     +----------------------+
+---
 
-  Параллельно: REST-путь
-  POST /saga/create-program -> List<StepHandler> -> saga-*-command/-response -> Redis (SagaState, TTL 7д)
-  SagaTimeoutMonitor (каждые 30с) -> сравнивает updatedAt в Redis с saga.timeout-ms -> failAndRollback()
-```
+## Навигация
 
-## Архитектурные решения
+- [Роль оркестратора](#-роль-оркестратора)
+- [Бизнес-процесс](#-бизнес-процесс)
+- [Обработка сбоев](#-обработка-сбоев)
+- [Kafka-контракты](#-kafka-контракты)
+- [HTTP API](#-http-api)
+- [Локальная разработка](#-локальная-разработка)
 
-### 1. Два независимых движка саги в одном сервисе
+## 🎯 Роль оркестратора
 
-В кодовой базе сосуществуют две реализации одной и той же идеи, с разными моделями состояния:
-- **Event-driven путь** (`SagaOrchestrator.startSaga(UserCreatedEvent)` + жёстко прописанная последовательность шагов в коде, сущность `SagaInstance`, хранится в PostgreSQL через Flyway-миграции `V1__create_saga_instances.sql`).
-- **Generic путь** (`SagaOrchestrator.startSaga(String sagaType, Map payload)` + список `StepHandler` из `SagaHandlersConfig`, сущность `SagaState`, хранится в Redis с TTL 7 дней через `SagaStateRepository`).
+Saga Orchestrator управляет многошаговыми операциями, затрагивающими несколько независимых сервисов. Вместо распределённой ACID-транзакции он хранит состояние процесса, отправляет команды участникам и координирует дальнейшие шаги по результатам их выполнения.
 
-Второй вариант компонуется из независимых `StepHandler`-реализаций (`UserStepHandler`, `NotificationStepHandler`, `TrainsStepHandler`, `NutritionStepHandler`), каждая из которых знает только свой шаг вперёд/назад (`processForward` / `processRollback`) и публикует команды в собственный топик (`saga-notification-command`, `saga-nutrition-command` и т.д.). `findNextHandler` просто берёт следующий элемент списка по индексу — порядок шагов задаётся порядком бинов в `SagaHandlersConfig`, а не явным графом, что делает цепочку легко расширяемой добавлением нового `StepHandler`, но не подходит для нелинейных сценариев (параллельные шаги, ветвление).
+Основной сценарий платформы — создание пользовательского набора связанных ресурсов: уведомление, тренировочный кабинет и данные питания.
 
-### 2. Компенсация в обратном порядке с явным маппингом "шаг отказа → что откатывать"
+## 🗺️ Бизнес-процесс
 
-`startCompensation` в `SagaOrchestrator` использует `switch` по `SagaStep`, на котором сага упала, чтобы решить, какие именно компенсации нужны: если упал шаг `CALCULATE_NUTRITION` — откатываются и кабинет, и уведомление; если упал `CREATE_CABINET` — откатывается только уведомление; пользователь компенсируется (`DELETE_USER`) в любом случае последним шагом. Это явная, читаемая реализация Saga-компенсации без отдельного DSL: на каждый шаг — ровно один компенсирующий Kafka-топик (`*.compensate`), и порядок отправки зафиксирован в коде, а не выводится автоматически из истории шагов.
+~~~mermaid
+flowchart TD
+    Start[User created event] --> Init[Create Saga state]
+    Init --> Notify[Notification step]
+    Notify -->|success| Cabinet[Training cabinet step]
+    Notify -->|failure| RollbackUser[Compensate user step]
+    Cabinet -->|success| Nutrition[Nutrition step]
+    Cabinet -->|failure| RollbackNotify[Compensate notification]
+    Nutrition -->|success| Done[COMPLETED]
+    Nutrition -->|failure| RollbackCabinet[Compensate cabinet]
+    RollbackCabinet --> RollbackNotify
+    RollbackNotify --> RollbackUser
+    RollbackUser --> Failed[COMPENSATED / FAILED]
+~~~
 
-### 3. Обнаружение зависших саг таймаутом, а не только по ответу
+Конкретный порядок шагов и список компенсирующих операций определяются обработчиками и конфигурацией активной ветки.
 
-Помимо обработки явных `FAILED`-ответов от шагов, `SagaTimeoutMonitor` каждые 30 секунд опрашивает Redis на предмет саг в статусе `IN_PROGRESS`, у которых `updatedAt` старше `saga.timeout-ms`. Это закрывает сценарий, когда шаг-сервис вообще не ответил (упал, потерял сообщение, sidecar недоступен) — без таймера такая сага осталась бы в `IN_PROGRESS` навсегда. Обнаруженные зависшие саги переводятся в `FAILED` через `failAndRollback`, что в этой ветке кода является терминальным состоянием без отдельного запуска компенсирующих топиков (в отличие от event-driven пути, где `handleFailure` после исчерпания ретраев явно инициирует `startCompensation`).
+## 🛡️ Обработка сбоев
 
-## API-эндпоинты
-
-| Метод | Путь | Контроллер | Описание |
-|---|---|---|---|
-| POST | `/saga/create-program` | `SagaController` | Запускает сагу типа `CREATE_PROGRAM` через generic `StepHandler`-цепочку, возвращает `202 Accepted` с `SagaState` |
-| GET | `/saga/{sagaId}` | `SagaController` | Возвращает текущее состояние саги из Redis по `sagaId`, `404` если не найдена |
-
-### Kafka-топики (основные)
-
-| Топик | Направление | Назначение |
-|---|---|---|
-| `saga.user.created` / `user.created` | consume | Триггер старта саги создания пользователя |
-| `saga.notification.send`, `saga.cabinet.create`, `saga.nutrition.calculate` | produce | Команды шагам (event-driven путь) |
-| `saga.notification.response`, `saga.cabinet.response`, `saga.nutrition.response` | consume | Ответы шагов (event-driven путь) |
-| `saga-notification-command`, `saga-nutrition-command`, `saga-trains-command`, `saga-user-command` | produce | Команды шагам (generic путь) |
-| `saga-notification-response`, `saga-nutrition-response`, `saga-trains-response`, `saga-user-response` | consume | Ответы шагов (generic путь) |
-| `*.compensate` (`notification`, `cabinet`, `user`) | produce | Компенсирующие команды при откате саги |
-| `*.DLT` (на все вышеперечисленные) | — | Dead Letter Topics для недоставленных/необработанных сообщений |
-
-## Технологический стек
-
-| Категория | Технологии |
+| Механизм | Назначение |
 |---|---|
-| Язык / платформа | Java 17, Spring Boot 3.2.5, Spring Cloud 2023.0.2 |
-| Данные | PostgreSQL + Flyway (`saga_instances`, `outbox_events`), Redis (состояние generic-саги, TTL 7 дней) |
-| Messaging | Apache Kafka, Spring Kafka |
-| Service discovery | Netflix Eureka Client |
-| Observability | Spring Boot Actuator, Prometheus-метрики, health probes (liveness/readiness) |
-| Тестирование | JUnit 5, Spring Kafka Test, H2, embedded-redis, Awaitility, JaCoCo (порог покрытия строк 50%, не блокирует сборку) |
-| CI/CD | GitHub Actions: тесты с Redis-сервисом, Codecov, Trivy (FS + image), сборка и публикация образа в GHCR, деплой |
-| Контейнеризация | Docker (multi-stage build, `eclipse-temurin:17-jre-alpine`, non-root пользователь, `HEALTHCHECK`) |
-| Деплой | Kubernetes-манифест (`k8s/deployment.yaml`) |
+| Persisted state | Хранение статуса и прогресса Saga |
+| Idempotency | Защита от повторного старта для одного correlation ID |
+| Retry | Повтор временно неуспешного шага в заданных пределах |
+| Compensation | Компенсирующие команды для ранее завершённых шагов |
+| Timeout monitor | Обнаружение зависших процессов |
+| Dead Letter Topics | Изоляция сообщений, которые не удалось обработать |
+| Kafka | Асинхронная связь между оркестратором и участниками |
 
-## Локальный запуск
+В текущем коде есть event-driven orchestration и отдельный generic StepHandler flow. Это разные входные сценарии; не смешивайте их payloads и топики.
 
-### Зависимости
+## 📨 Kafka-контракты
 
-JDK 17+, Maven, PostgreSQL, Redis, Kafka, Eureka Server (опционально для регистрации).
+| Топики | Направление | Назначение |
+|---|---|---|
+| **user.created**, **saga.user.created** | Consume | Событие для запуска процесса |
+| **saga.notification.send**, **saga.cabinet.create**, **saga.nutrition.calculate** | Produce | Команды сервисам-участникам |
+| **saga.notification.response**, **saga.cabinet.response**, **saga.nutrition.response** | Consume | Ответы шагов |
+| **saga-notification-command**, **saga-trains-command**, **saga-nutrition-command** | Produce | Команды generic flow |
+| ***.compensate** | Produce | Компенсационные операции |
 
-### Переменные окружения
+Точные схемы payload, retry policy и DLT-настройки проверяйте в listeners/configuration и integration tests.
 
-```bash
-POSTGRES_URL=jdbc:postgresql://localhost:5432/saga_orchestrator
-POSTGRES_USER=postgres
-POSTGRES_PASSWORD=postgres
-SPRING_KAFKA_BOOTSTRAP_SERVERS=localhost:9092
-REDIS_HOST=localhost
-REDIS_PORT=6379
-EUREKA_URI=http://localhost:8761/eureka
-```
+## 🌐 HTTP API
 
-### Сборка и тесты
+| Метод | Endpoint | Назначение |
+|---|---|---|
+| POST | **/saga/create-program** | Запуск generic Saga flow |
+| GET | **/saga/{sagaId}** | Получение состояния операции |
 
-```bash
-mvn -B verify
-```
+API может возвращать асинхронное принятие операции; для отслеживания результата используйте сохранённый идентификатор Saga.
 
-### Запуск
+## 🚀 Локальная разработка
 
-```bash
-mvn spring-boot:run
-```
+**Требования:** JDK 17, Maven Wrapper, PostgreSQL, Redis и Kafka для интеграционных сценариев. Eureka требуется при запуске в общей платформенной конфигурации.
 
-Сервис поднимется на `localhost:8090`, health/metrics — `/actuator/health`, `/actuator/prometheus`.
+~~~bash
+git clone https://github.com/Maru3022/Saga-Orchestrator.git
+cd Saga-Orchestrator
 
-### Сквозной процесс CreateProgram через Temporal
+# Сборка и все Maven-проверки
+./mvnw clean verify
 
-Для нового процесса используйте профиль `temporal`: он включает Temporal Worker. При активном профиле `POST /api/v1/sagas/create-program` запускает Temporal workflow, а не legacy `SagaOrchestrator`; для совместимости также доступен `POST /api/v1/sagas/temporal/create-program`. В обоих случаях требуется `X-User-Id` и стабильный `Idempotency-Key`. При отключённом Temporal основной endpoint сохраняет legacy-поведение.
+# Локальный запуск
+./mvnw spring-boot:run
+~~~
 
-Запустите Temporal Server, Kafka и Redis, задайте `SPRING_PROFILES_ACTIVE=temporal` и `TEMPORAL_ADDRESS` (по умолчанию `127.0.0.1:7233`), затем запустите сервис. Temporal хранит прогресс `TRAINING → NUTRITION → NOTIFICATION`, повторяет временные ошибки публикации команд и компенсирует только шаги с подтверждённым успехом. Если результат шага неизвестен, workflow сохраняет `UNKNOWN` и не делает небезопасную компенсацию; состояние шагов доступно через Temporal workflow queries.
+## 🔍 Отладка
 
-`CreateProgramKafkaWorkflowIT` проверяет реальный Kafka round-trip с embedded broker, Temporal workflow, командами и ответами тестового participant adapter. Она проверяет повторную команду, временный отказ публикации и отказ шага с компенсацией; это не заменяет запуск полного набора реальных бизнес-сервисов.
+При разборе зависшей Saga последовательно проверьте:
 
-## Связанные репозитории
+1. Сохранённое состояние и последний успешно обработанный шаг.
+2. Наличие команды в Kafka и факт её обработки сервисом-участником.
+3. Ответный topic, retry/DLT и correlation ID.
+4. Логи оркестратора и участника с одинаковым идентификатором операции.
+5. Состояние компенсации и её результат.
 
-- [Training_Notification](https://github.com/Maru3022/Training_Notification) — шаг `NOTIFICATION` саги создания пользователя
-- [Training-Nutrition](https://github.com/Maru3022/Training-Nutrition) — шаг `NUTRITION` саги, расчёт КБЖУ
-- [Trains-Service](https://github.com/Maru3022/Trains-Service) — шаг `TRAINS` саги (generic путь)
-- [Eureka-server](https://github.com/Maru3022/Eureka-server) — service discovery для всей платформы
+## 🔗 Участники Saga
+
+- [Training Notification](https://github.com/Maru3022/Training_Notification)
+- [Trains Service](https://github.com/Maru3022/Trains-Service)
+- [Training Nutrition](https://github.com/Maru3022/Training-Nutrition)
+- [Training Service](https://github.com/Maru3022/Training-Servive)
+- [Eureka Server](https://github.com/Maru3022/Eureka-server)
+
+---
+
+<sub>FitFlow Saga Orchestrator · Kafka · Retry · Idempotency · Compensation</sub>
