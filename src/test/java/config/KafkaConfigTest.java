@@ -62,6 +62,20 @@ public class KafkaConfigTest {
     }
 
     @Test
+    void shouldCreateDeadLetterTopicsForEverySagaResponseListener() {
+        assertThat(topicNames()).contains(
+                sagaTopicsProperties.getNotificationResponse() + ".DLT",
+                sagaTopicsProperties.getCabinetResponse() + ".DLT",
+                sagaTopicsProperties.getNutritionResponse() + ".DLT",
+                sagaTopicsProperties.getNotificationResponseHyphen() + ".DLT",
+                sagaTopicsProperties.getNutritionResponseHyphen() + ".DLT",
+                sagaTopicsProperties.getTrainsResponse() + ".DLT",
+                sagaTopicsProperties.getUserResponse() + ".DLT",
+                sagaTopicsProperties.getUserCreated() + ".DLT"
+        );
+    }
+
+    @Test
     void shouldCreateUserCreatedTopic() {
         assertThat(topicNames()).contains(sagaTopicsProperties.getUserCreated());
     }

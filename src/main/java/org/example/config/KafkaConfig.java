@@ -66,8 +66,18 @@ public class KafkaConfig {
     }
 
     @Bean
+    public NewTopic sagaNotificationResponseHyphenDltTopic() {
+        return TopicBuilder.name(topics.getNotificationResponseHyphen() + ".DLT").partitions(3).replicas(1).build();
+    }
+
+    @Bean
     public NewTopic sagaNutritionResponseHyphenTopic() {
         return TopicBuilder.name(topics.getNutritionResponseHyphen()).partitions(3).replicas(1).build();
+    }
+
+    @Bean
+    public NewTopic sagaNutritionResponseHyphenDltTopic() {
+        return TopicBuilder.name(topics.getNutritionResponseHyphen() + ".DLT").partitions(3).replicas(1).build();
     }
 
     @Bean
@@ -76,10 +86,19 @@ public class KafkaConfig {
     }
 
     @Bean
+    public NewTopic sagaTrainsResponseDltTopic() {
+        return TopicBuilder.name(topics.getTrainsResponse() + ".DLT").partitions(3).replicas(1).build();
+    }
+
+    @Bean
     public NewTopic sagaUserResponseTopic() {
         return TopicBuilder.name(topics.getUserResponse()).partitions(3).replicas(1).build();
     }
 
+    @Bean
+    public NewTopic sagaUserResponseDltTopic() {
+        return TopicBuilder.name(topics.getUserResponse() + ".DLT").partitions(3).replicas(1).build();
+    }
     @Bean
     public NewTopic sagaTrainsCommandTopic() {
         return TopicBuilder.name(topics.getTrainsCommand()).partitions(3).replicas(1).build();
