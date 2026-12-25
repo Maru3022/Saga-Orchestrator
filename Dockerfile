@@ -15,6 +15,8 @@ RUN mvn clean package -DskipTests
 # Runtime stage
 FROM eclipse-temurin:17-jre-alpine
 
+RUN apk add --no-cache libstdc++ gcompat
+
 WORKDIR /app
 
 # Copy the built jar from builder stage
