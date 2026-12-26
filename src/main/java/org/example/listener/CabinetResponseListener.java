@@ -32,12 +32,13 @@ public class CabinetResponseListener {
             @Header(KafkaHeaders.RECEIVED_PARTITION) int partition,
             @Header(KafkaHeaders.OFFSET) long offset,
             Acknowledgment ack) {
+        String correlationId = null;
         try {
             CabinetResponseEvent event = objectMapper.readValue(payload, CabinetResponseEvent.class);
-            String correlationId = event.getCorrelationId();
+            correlationId = event.getCorrelationId();
             
-            log.info("Cabinet response received - correlationId={}, success={}, userId={}, cabinetId={}, partition={}, offset={}",
-                    correlationId, event.isSuccess(), event.getUserId(), event.getCabinetId(), partition, offset);
+            log.info("Cabinet response received - correlationId={}, success={}, partition={}, offset={}",
+                    correlationId, event.isSuccess(), partition, offset);
 
             sagaOrchestrator.handleCabinetResponse(event);
             
@@ -46,7 +47,8 @@ public class CabinetResponseListener {
             log.info("Cabinet response processed successfully - correlationId={}", correlationId);
 
         } catch (Exception e) {
-            log.error("Failed to process cabinet response event: {}", payload, e);
+            log.error("Failed to process cabinet response event - correlationId={}, partition={}, offset={}, errorType={}",
+                    correlationId, partition, offset, e.getClass().getSimpleName());
         }
     }
 }

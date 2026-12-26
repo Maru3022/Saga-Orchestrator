@@ -36,8 +36,7 @@ public class SagaOrchestrator {
     public void startSaga(UserCreatedEvent event) {
         String correlationId = event.getCorrelationId();
         
-        log.info("Starting saga - correlationId={}, userId={}",
-                correlationId, event.getUserId());
+        log.info("Starting saga - correlationId={}", correlationId);
 
         // Idempotency check
         if (sagaInstanceRepository.existsByCorrelationId(correlationId)) {
@@ -194,8 +193,8 @@ public class SagaOrchestrator {
     public void handleNotificationResponse(NotificationResponseEvent event) {
         String correlationId = event.getCorrelationId();
         
-        log.info("Handling notification response - correlationId={}, success={}, userId={}",
-                correlationId, event.isSuccess(), event.getUserId());
+        log.info("Handling notification response - correlationId={}, success={}",
+                correlationId, event.isSuccess());
 
         SagaInstance sagaInstance = sagaInstanceRepository.findByCorrelationId(correlationId)
                 .orElse(null);
@@ -221,8 +220,7 @@ public class SagaOrchestrator {
             
             sendCabinetRequest(sagaInstance);
         } else {
-            log.warn("Notification failed - correlationId={}, error={}", 
-                    correlationId, event.getErrorMessage());
+            log.warn("Notification failed - correlationId={}", correlationId);
             sagaInstance.setState(SagaStatus.NOTIFICATION_FAILED);
             sagaInstanceRepository.save(sagaInstance);
             handleFailure(sagaInstance, event.getErrorMessage());
@@ -253,8 +251,8 @@ public class SagaOrchestrator {
     public void handleCabinetResponse(CabinetResponseEvent event) {
         String correlationId = event.getCorrelationId();
         
-        log.info("Handling cabinet response - correlationId={}, success={}, userId={}",
-                correlationId, event.isSuccess(), event.getUserId());
+        log.info("Handling cabinet response - correlationId={}, success={}",
+                correlationId, event.isSuccess());
 
         SagaInstance sagaInstance = sagaInstanceRepository.findByCorrelationId(correlationId)
                 .orElse(null);
@@ -275,13 +273,12 @@ public class SagaOrchestrator {
             sagaInstance.setCurrentStep(SagaStep.CALCULATE_NUTRITION);
             sagaInstanceRepository.save(sagaInstance);
             
-            log.info("Cabinet created successfully - correlationId={}, cabinetId={}, moving to next step",
-                    correlationId, event.getCabinetId());
+            log.info("Cabinet created successfully - correlationId={}, moving to next step",
+                    correlationId);
             
             sendNutritionRequest(sagaInstance);
         } else {
-            log.warn("Cabinet creation failed - correlationId={}, error={}",
-                    correlationId, event.getErrorMessage());
+            log.warn("Cabinet creation failed - correlationId={}", correlationId);
             sagaInstance.setState(SagaStatus.CABINET_FAILED);
             sagaInstanceRepository.save(sagaInstance);
             handleFailure(sagaInstance, event.getErrorMessage());
@@ -312,8 +309,8 @@ public class SagaOrchestrator {
     public void handleNutritionResponse(NutritionResponseEvent event) {
         String correlationId = event.getCorrelationId();
         
-        log.info("Handling nutrition response - correlationId={}, success={}, userId={}",
-                correlationId, event.isSuccess(), event.getUserId());
+        log.info("Handling nutrition response - correlationId={}, success={}",
+                correlationId, event.isSuccess());
 
         SagaInstance sagaInstance = sagaInstanceRepository.findByCorrelationId(correlationId)
                 .orElse(null);
@@ -337,8 +334,7 @@ public class SagaOrchestrator {
             log.info("Saga completed successfully - correlationId={}, completedAt={}",
                     correlationId, sagaInstance.getCompletedAt());
         } else {
-            log.warn("Nutrition calculation failed - correlationId={}, error={}",
-                    correlationId, event.getErrorMessage());
+            log.warn("Nutrition calculation failed - correlationId={}", correlationId);
             sagaInstance.setState(SagaStatus.NUTRITION_FAILED);
             sagaInstanceRepository.save(sagaInstance);
             handleFailure(sagaInstance, event.getErrorMessage());
@@ -349,8 +345,8 @@ public class SagaOrchestrator {
     public void handleFailure(SagaInstance sagaInstance, String errorMessage) {
         String correlationId = sagaInstance.getCorrelationId();
         
-        log.warn("Handling saga failure - correlationId={}, currentStep={}, retryCount={}, error={}",
-                correlationId, sagaInstance.getCurrentStep(), sagaInstance.getRetryCount(), errorMessage);
+        log.warn("Handling saga failure - correlationId={}, currentStep={}, retryCount={}",
+                correlationId, sagaInstance.getCurrentStep(), sagaInstance.getRetryCount());
 
         if (sagaInstance.getRetryCount() < sagaInstance.getMaxRetries()) {
             sagaInstance.setRetryCount(sagaInstance.getRetryCount() + 1);
@@ -363,8 +359,7 @@ public class SagaOrchestrator {
             
             retryCurrentStep(sagaInstance);
         } else {
-            log.error("Max retries exceeded - correlationId={}, starting compensation, error={}",
-                    correlationId, errorMessage);
+            log.error("Max retries exceeded - correlationId={}, starting compensation", correlationId);
             
             sagaInstance.setErrorMessage(errorMessage);
             startCompensation(sagaInstance);
@@ -403,8 +398,8 @@ public class SagaOrchestrator {
         String correlationId = sagaInstance.getCorrelationId();
         SagaStep failedStep = sagaInstance.getCurrentStep();
         
-        log.info("Starting compensation - correlationId={}, failedStep={}, error={}",
-                correlationId, failedStep, sagaInstance.getErrorMessage());
+        log.info("Starting compensation - correlationId={}, failedStep={}",
+                correlationId, failedStep);
 
         sagaInstance.setState(SagaStatus.COMPENSATING);
         sagaInstanceRepository.save(sagaInstance);

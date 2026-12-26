@@ -18,17 +18,6 @@ data:
   SPRING_JPA_HIBERNATE_DDL_AUTO: "validate"
 
 ---
-apiVersion: v1
-kind: Secret
-metadata:
-  name: saga-orchestrator-secrets
-  namespace: saga-orchestrator
-type: Opaque
-stringData:
-  POSTGRES_USER: "postgres"
-  POSTGRES_PASSWORD: "postgresql-secure-password-change-me"
-
----
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -58,6 +47,14 @@ spec:
         prometheus.io/path: "/actuator/prometheus"
     spec:
       serviceAccountName: saga-orchestrator
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1001
+        runAsGroup: 1001
+        fsGroup: 1001
+        seccompProfile:
+          type: RuntimeDefault
       containers:
       - name: saga-orchestrator
         image: saga-orchestrator:latest
@@ -75,7 +72,7 @@ spec:
         - name: SPRING_PROFILES_ACTIVE
           value: "prod"
         - name: JAVA_TOOL_OPTIONS
-          value: "-XX:+UseG1GC -XX:MaxGCPauseMillis=200 -XX:+ParallelRefProcEnabled"
+          value: "-Djava.io.tmpdir=/tmp -XX:+UseG1GC -XX:MaxGCPauseMillis=200 -XX:+ParallelRefProcEnabled"
         envFrom:
         - configMapRef:
             name: saga-orchestrator-config
@@ -88,6 +85,14 @@ spec:
           limits:
             memory: "512Mi"
             cpu: "500m"
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          runAsNonRoot: true
+          runAsUser: 1001
+          runAsGroup: 1001
+          capabilities:
+            drop: ["ALL"]
         livenessProbe:
           httpGet:
             path: /actuator/health/liveness
@@ -117,10 +122,15 @@ spec:
         - name: config-volume
           mountPath: /app/config
           readOnly: true
+        - name: tmp
+          mountPath: /tmp
       volumes:
       - name: config-volume
         configMap:
           name: saga-orchestrator-config
+      - name: tmp
+        emptyDir:
+          sizeLimit: 64Mi
       affinity:
         podAntiAffinity:
           preferredDuringSchedulingIgnoredDuringExecution:
@@ -232,3 +242,46 @@ spec:
     path: /actuator/prometheus
     interval: 30s
     scrapeTimeout: 10s
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: saga-orchestrator-ingress
+  namespace: saga-orchestrator
+spec:
+  podSelector:
+    matchLabels:
+      app: saga-orchestrator
+  policyTypes:
+    - Ingress
+  ingress:
+    # Public saga requests enter through API Gateway.
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: fitness-platform
+          podSelector:
+            matchLabels:
+              app: api-gateway
+      ports:
+        - protocol: TCP
+          port: 8090
+    # Training-Service may call internal saga callbacks.
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: training
+          podSelector:
+            matchLabels:
+              app: training-service
+      ports:
+        - protocol: TCP
+          port: 8090
+    # Prometheus may scrape the service metrics endpoint.
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+      ports:
+        - protocol: TCP
+          port: 8090

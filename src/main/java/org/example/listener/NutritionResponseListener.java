@@ -32,12 +32,13 @@ public class NutritionResponseListener {
             @Header(KafkaHeaders.RECEIVED_PARTITION) int partition,
             @Header(KafkaHeaders.OFFSET) long offset,
             Acknowledgment ack) {
+        String correlationId = null;
         try {
             NutritionResponseEvent event = objectMapper.readValue(payload, NutritionResponseEvent.class);
-            String correlationId = event.getCorrelationId();
+            correlationId = event.getCorrelationId();
             
-            log.info("Nutrition response received - correlationId={}, success={}, userId={}, partition={}, offset={}",
-                    correlationId, event.isSuccess(), event.getUserId(), partition, offset);
+            log.info("Nutrition response received - correlationId={}, success={}, partition={}, offset={}",
+                    correlationId, event.isSuccess(), partition, offset);
 
             sagaOrchestrator.handleNutritionResponse(event);
             
@@ -46,7 +47,8 @@ public class NutritionResponseListener {
             log.info("Nutrition response processed successfully - correlationId={}", correlationId);
 
         } catch (Exception e) {
-            log.error("Failed to process nutrition response event: {}", payload, e);
+            log.error("Failed to process nutrition response event - correlationId={}, partition={}, offset={}, errorType={}",
+                    correlationId, partition, offset, e.getClass().getSimpleName());
         }
     }
 }

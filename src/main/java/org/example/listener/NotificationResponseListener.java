@@ -32,12 +32,13 @@ public class NotificationResponseListener {
             @Header(KafkaHeaders.RECEIVED_PARTITION) int partition,
             @Header(KafkaHeaders.OFFSET) long offset,
             Acknowledgment ack) {
+        String correlationId = null;
         try {
             NotificationResponseEvent event = objectMapper.readValue(payload, NotificationResponseEvent.class);
-            String correlationId = event.getCorrelationId();
+            correlationId = event.getCorrelationId();
             
-            log.info("Notification response received - correlationId={}, success={}, userId={}, partition={}, offset={}",
-                    correlationId, event.isSuccess(), event.getUserId(), partition, offset);
+            log.info("Notification response received - correlationId={}, success={}, partition={}, offset={}",
+                    correlationId, event.isSuccess(), partition, offset);
 
             sagaOrchestrator.handleNotificationResponse(event);
             
@@ -46,7 +47,8 @@ public class NotificationResponseListener {
             log.info("Notification response processed successfully - correlationId={}", correlationId);
 
         } catch (Exception e) {
-            log.error("Failed to process notification response event: {}", payload, e);
+            log.error("Failed to process notification response event - correlationId={}, partition={}, offset={}, errorType={}",
+                    correlationId, partition, offset, e.getClass().getSimpleName());
         }
     }
 }
