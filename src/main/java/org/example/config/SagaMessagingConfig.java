@@ -44,6 +44,8 @@ public class SagaMessagingConfig {
         factory.setConsumerFactory(sagaConsumerFactory);
         factory.setConcurrency(3);
         factory.getContainerProperties().setAckMode(org.springframework.kafka.listener.ContainerProperties.AckMode.MANUAL_IMMEDIATE);
+        factory.getContainerProperties().setObservationEnabled(true);
+        factory.getContainerProperties().setObservationConvention(SagaKafkaObservationConventions.LISTENER);
 
         // Configure error handler with DeadLetterPublishingRecoverer
         DeadLetterPublishingRecoverer recoverer = new DeadLetterPublishingRecoverer(
@@ -76,6 +78,9 @@ public class SagaMessagingConfig {
     @Bean
     public KafkaTemplate<String, String> sagaKafkaTemplate(
             ProducerFactory<String, String> sagaStringProducerFactory) {
-        return new KafkaTemplate<>(sagaStringProducerFactory);
+        KafkaTemplate<String, String> template = new KafkaTemplate<>(sagaStringProducerFactory);
+        template.setObservationEnabled(true);
+        template.setObservationConvention(SagaKafkaObservationConventions.TEMPLATE);
+        return template;
     }
 }
