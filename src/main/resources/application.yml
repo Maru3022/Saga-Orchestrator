@@ -66,7 +66,15 @@ server:
 
 saga:
   timeout-ms: 120000
+  timeout-check-interval-ms: ${SAGA_TIMEOUT_CHECK_INTERVAL_MS:30000}
+  timeout-batch-size: 100
   max-retries: 3
+  compensation:
+    lease-ms: 60000
+    retry-delay-ms: 30000
+    max-attempts: 5
+  kafka:
+    send-timeout-ms: 10000
   topics:
     user-created: ${SAGA_TOPIC_USER_CREATED:user.created}
     notification-send: ${SAGA_TOPIC_NOTIFICATION_SEND:saga.notification.send}
