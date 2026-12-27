@@ -6,6 +6,7 @@ import org.example.controller.SagaController;
 import org.example.model.SagaState;
 import org.example.repository.SagaStateRepository;
 import org.example.service.SagaOrchestrator;
+import org.example.service.TransactionalOutboxSagaService;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -39,6 +40,9 @@ class SagaControllerTest {
     @MockBean
     private SagaStateRepository sagaStateRepository;
 
+    @MockBean
+    private TransactionalOutboxSagaService transactionalOutboxSagaService;
+
     @Autowired
     private ObjectMapper objectMapper;
 
@@ -58,6 +62,23 @@ class SagaControllerTest {
                 .andExpect(jsonPath("$.sagaId").isNotEmpty())
                 .andExpect(jsonPath("$.sagaType").value(SagaOrchestrator.SAGA_TYPE))
                 .andExpect(jsonPath("$.currentStep").value("STARTED"));
+    }
+
+    @Test
+    void shouldStartOutboxSagaAndReturnAccepted() throws Exception {
+        SagaState mockState = new SagaState(SagaOrchestrator.SAGA_TYPE, Map.of("goal", "fitness"));
+        mockState.setSagaId(UUID.randomUUID().toString());
+        mockState.setCurrentStep("CREATE_USER");
+        Mockito.when(transactionalOutboxSagaService.startSagaWithOutbox(
+                eq(SagaOrchestrator.SAGA_TYPE), any(), eq("user-123"))).thenReturn(mockState);
+
+        mockMvc.perform(post("/api/v1/sagas/outbox/create-program")
+                        .header("X-User-Id", "user-123")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"goal\":\"fitness\"}"))
+                .andExpect(status().isAccepted())
+                .andExpect(jsonPath("$.sagaId").value(mockState.getSagaId()))
+                .andExpect(jsonPath("$.sagaType").value(SagaOrchestrator.SAGA_TYPE));
     }
 
     @Test

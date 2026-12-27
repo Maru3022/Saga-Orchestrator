@@ -3,6 +3,7 @@ package org.example.controller;
 import org.example.model.SagaState;
 import org.example.repository.SagaStateRepository;
 import org.example.service.SagaOrchestrator;
+import org.example.service.TransactionalOutboxSagaService;
 import org.example.temporal.CreateProgramInput;
 import org.example.temporal.CreateProgramWorkflow;
 import org.example.temporal.CreateProgramWorkflowImpl;
@@ -40,6 +41,9 @@ public class SagaController {
 
     @Autowired
     private ObjectMapper objectMapper;
+
+    @Autowired
+    private TransactionalOutboxSagaService transactionalOutboxSagaService;
 
     @PostMapping("/temporal/create-program")
     public ResponseEntity<Map<String, String>> startTemporalCreateProgram(
@@ -103,6 +107,15 @@ public class SagaController {
     public ResponseEntity<SagaState> createProgram(@RequestHeader("X-User-Id") String userId,
                                                    @RequestBody Map<String, Object> payload) {
         SagaState state = orchestrator.startSaga(SagaOrchestrator.SAGA_TYPE, payload, userId);
+        return ResponseEntity.status(HttpStatus.ACCEPTED).body(state);
+    }
+
+    @PostMapping("/outbox/create-program")
+    public ResponseEntity<SagaState> createProgramWithOutbox(
+            @RequestHeader("X-User-Id") String userId,
+            @RequestBody Map<String, Object> payload) {
+        SagaState state = transactionalOutboxSagaService.startSagaWithOutbox(
+                SagaOrchestrator.SAGA_TYPE, payload, userId);
         return ResponseEntity.status(HttpStatus.ACCEPTED).body(state);
     }
 

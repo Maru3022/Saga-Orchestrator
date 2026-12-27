@@ -2,6 +2,8 @@ package integration;
 
 import org.example.SagaOrchestratorApplication;
 import org.example.model.SagaInstance;
+import org.example.model.OutboxEvent;
+import org.example.repository.OutboxEventRepository;
 import org.example.model.SagaStatus;
 import org.example.repository.SagaInstanceRepository;
 import org.example.service.SagaTimeoutMonitor;
@@ -66,6 +68,12 @@ class PostgresMigrationIT {
                             now(), now() - interval '10 minutes'),
                            (gen_random_uuid(), 'legacy-done', 'u2', 'a@b.c', 'COMPLETED', 'CALCULATE_NUTRITION', now(), now())
                     """);
+            st.executeUpdate("""
+                    INSERT INTO outbox_events (correlation_id, saga_id, event_type, payload, topic, status)
+                    SELECT correlation_id, id, 'LEGACY_EVENT', 'legacy-outbox-payload', 'legacy.topic', 'PENDING'
+                    FROM saga_instances
+                    WHERE correlation_id = 'legacy-active'
+                    """);
         }
     }
 
@@ -76,12 +84,24 @@ class PostgresMigrationIT {
     @Autowired
     private JdbcTemplate jdbc;
 
+    @Autowired
+    private OutboxEventRepository outboxRepository;
+
     @Test
-    void v3UpgradesLegacyRowsAndTimeoutCompensatesInFlightSaga() {
-        assertThat(jdbc.queryForObject("select max(version) from flyway_schema_history", String.class)).isEqualTo("3");
+    void v3AndV4UpgradeLegacyRowsAndTimeoutCompensatesInFlightSaga() {
+        assertThat(jdbc.queryForObject("select max(version) from flyway_schema_history", String.class)).isEqualTo("4");
+
+        OutboxEvent legacyOutbox = outboxRepository.findByCorrelationId("legacy-active").orElseThrow();
+        assertThat(legacyOutbox.getAggregateType()).isEqualTo("SagaInstance");
+        assertThat(legacyOutbox.getAggregateId()).isEqualTo("legacy-active");
+        assertThat(legacyOutbox.getStatus()).isEqualTo("PENDING");
+        assertThat(jdbc.queryForObject(
+                "select payload #>> '{}' from outbox_events where correlation_id = 'legacy-active'",
+                String.class)).isEqualTo("legacy-outbox-payload");
 
         SagaInstance active = repository.findByCorrelationId("legacy-active").orElseThrow();
         SagaInstance done = repository.findByCorrelationId("legacy-done").orElseThrow();
+        long doneVersionBeforeTimeout = done.getVersion();
         assertThat(active.getDeadlineAt()).isBefore(Instant.now());
         assertThat(active.getVersion()).isZero();
         assertThat(active.getCompensationAttempts()).isZero();
@@ -94,7 +114,8 @@ class PostgresMigrationIT {
         assertThat(compensated.getState()).isEqualTo(SagaStatus.COMPENSATED);
         assertThat(compensated.getDeadlineAt()).isNull();
         assertThat(compensated.getVersion()).isPositive();
-        assertThat(repository.findByCorrelationId("legacy-done").orElseThrow().getVersion()).isZero();
+        assertThat(repository.findByCorrelationId("legacy-done").orElseThrow().getVersion())
+                .isEqualTo(doneVersionBeforeTimeout);
     }
 
     @Test
