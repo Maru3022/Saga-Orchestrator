@@ -16,6 +16,7 @@ data:
   REDIS_PORT: "6379"
   POSTGRES_URL: "jdbc:postgresql://postgres-service.postgres.svc.cluster.local:5432/saga_orchestrator"
   SPRING_JPA_HIBERNATE_DDL_AUTO: "validate"
+  OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: "http://otel-collector.observability.svc.cluster.local:4318/v1/traces"
 
 ---
 apiVersion: v1
