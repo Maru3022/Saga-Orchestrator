@@ -37,7 +37,7 @@ class SagaStateRepositoryTest {
         state.setSagaId("saga-123");
 
         repository.save(state);
-        verify(valueOperations, times(1)).set(eq("saga:state:saga-123"), eq(state), any());
+        verify(valueOperations, times(1)).set(eq("saga:state:saga-123"), eq(state), any(java.time.Duration.class));
     }
 
     @Test
