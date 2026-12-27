@@ -15,7 +15,10 @@ WHERE aggregate_type IS NULL
 ALTER TABLE outbox_events
     ALTER COLUMN aggregate_type SET NOT NULL,
     ALTER COLUMN aggregate_id SET NOT NULL,
-    ALTER COLUMN payload TYPE JSONB USING payload::JSONB,
+    ALTER COLUMN payload TYPE JSONB USING CASE
+        WHEN payload IS JSON THEN payload::JSONB
+        ELSE to_jsonb(payload)
+    END,
     ALTER COLUMN created_at TYPE TIMESTAMPTZ USING created_at AT TIME ZONE 'UTC',
     ALTER COLUMN published_at TYPE TIMESTAMPTZ USING published_at AT TIME ZONE 'UTC';
 
