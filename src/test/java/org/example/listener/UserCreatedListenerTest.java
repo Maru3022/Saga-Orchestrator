@@ -12,6 +12,8 @@ import static org.mockito.Mockito.*;
 
 class UserCreatedListenerTest {
 
+    // Keep the manual-ack contract explicit: failed events must remain eligible for retry.
+
     private final SagaOrchestrator orchestrator = mock(SagaOrchestrator.class);
     private final Acknowledgment acknowledgment = mock(Acknowledgment.class);
     private final UserCreatedListener listener =
