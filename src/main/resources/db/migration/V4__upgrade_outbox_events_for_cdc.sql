@@ -16,7 +16,8 @@ ALTER TABLE outbox_events
     ALTER COLUMN aggregate_type SET NOT NULL,
     ALTER COLUMN aggregate_id SET NOT NULL,
     ALTER COLUMN payload TYPE JSONB USING payload::JSONB,
-    ALTER COLUMN created_at TYPE TIMESTAMPTZ USING created_at AT TIME ZONE 'UTC';
+    ALTER COLUMN created_at TYPE TIMESTAMPTZ USING created_at AT TIME ZONE 'UTC',
+    ALTER COLUMN published_at TYPE TIMESTAMPTZ USING published_at AT TIME ZONE 'UTC';
 
 CREATE INDEX IF NOT EXISTS idx_outbox_events_aggregate_type_created_at
     ON outbox_events(aggregate_type, created_at);
