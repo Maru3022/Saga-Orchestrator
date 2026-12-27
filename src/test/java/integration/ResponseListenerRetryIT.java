@@ -9,7 +9,7 @@ import org.example.service.SagaOrchestrator;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.kafka.core.DefaultKafkaConsumerFactory;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.kafka.test.EmbeddedKafkaBroker;
@@ -36,7 +36,7 @@ class ResponseListenerRetryIT {
     private static final String TOPIC = "saga.cabinet.response";
     private static final String DLT = "saga.cabinet.response.DLT";
 
-    @MockBean
+    @MockitoBean
     private SagaOrchestrator orchestrator;
     @Autowired
     private KafkaTemplate<String, String> sagaKafkaTemplate;
