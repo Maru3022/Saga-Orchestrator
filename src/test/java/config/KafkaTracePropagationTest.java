@@ -10,7 +10,6 @@ import org.apache.kafka.common.serialization.StringDeserializer;
 import org.example.SagaOrchestratorApplication;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.autoconfigure.actuate.observability.AutoConfigureObservability;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.kafka.config.KafkaListenerEndpointRegistry;
 import org.springframework.kafka.core.DefaultKafkaConsumerFactory;
@@ -32,7 +31,6 @@ import static org.assertj.core.api.Assertions.assertThat;
         "management.tracing.sampling.probability=1.0",
         "management.otlp.tracing.endpoint=http://127.0.0.1:1/v1/traces"
 })
-@AutoConfigureObservability(metrics = false)
 @ActiveProfiles("test")
 @EmbeddedKafka(partitions = 1, topics = {"saga.cabinet.compensate"})
 class KafkaTracePropagationTest {
