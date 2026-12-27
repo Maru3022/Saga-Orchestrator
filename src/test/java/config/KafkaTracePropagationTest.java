@@ -29,7 +29,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 @SpringBootTest(classes = SagaOrchestratorApplication.class, properties = {
         "management.tracing.sampling.probability=1.0",
-        "management.otlp.tracing.endpoint=http://127.0.0.1:1/v1/traces"
+        "management.opentelemetry.tracing.export.otlp.endpoint=http://127.0.0.1:1/v1/traces"
 })
 @ActiveProfiles("test")
 @EmbeddedKafka(partitions = 1, topics = {"saga.cabinet.compensate"})
