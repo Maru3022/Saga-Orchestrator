@@ -83,8 +83,7 @@
 
         <dependency>
             <groupId>org.postgresql</groupId>
-            <artifactId>testcontainers-postgresql</artifactId>
-            <version>${testcontainers.version}</version>
+            <artifactId>postgresql</artifactId>
             <scope>runtime</scope>
         </dependency>
 
