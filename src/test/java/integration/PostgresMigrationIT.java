@@ -101,6 +101,7 @@ class PostgresMigrationIT {
 
         SagaInstance active = repository.findByCorrelationId("legacy-active").orElseThrow();
         SagaInstance done = repository.findByCorrelationId("legacy-done").orElseThrow();
+        long doneVersionBeforeTimeout = done.getVersion();
         assertThat(active.getDeadlineAt()).isBefore(Instant.now());
         assertThat(active.getVersion()).isZero();
         assertThat(active.getCompensationAttempts()).isZero();
@@ -113,7 +114,8 @@ class PostgresMigrationIT {
         assertThat(compensated.getState()).isEqualTo(SagaStatus.COMPENSATED);
         assertThat(compensated.getDeadlineAt()).isNull();
         assertThat(compensated.getVersion()).isPositive();
-        assertThat(repository.findByCorrelationId("legacy-done").orElseThrow().getVersion()).isZero();
+        assertThat(repository.findByCorrelationId("legacy-done").orElseThrow().getVersion())
+                .isEqualTo(doneVersionBeforeTimeout);
     }
 
     @Test
