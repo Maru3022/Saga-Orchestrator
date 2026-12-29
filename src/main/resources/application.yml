@@ -4,8 +4,8 @@ spring:
 
   datasource:
     url: ${POSTGRES_URL:jdbc:postgresql://localhost:5432/saga_orchestrator}
-    username: ${POSTGRES_USER:postgres}
-    password: ${POSTGRES_PASSWORD:postgres}
+    username: ${POSTGRES_USER:saga_app}
+    password: ${POSTGRES_PASSWORD:}
     hikari:
       maximum-pool-size: 10
       minimum-idle: 5
