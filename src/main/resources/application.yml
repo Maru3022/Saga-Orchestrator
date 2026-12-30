@@ -77,8 +77,8 @@ saga:
     send-timeout-ms: 10000
   outbox:
     poll-interval-ms: ${SAGA_OUTBOX_POLL_INTERVAL_MS:1000}
-    batch-size: ${SAGA_OUTBOX_BATCH_SIZE:50}
-    send-timeout-ms: ${SAGA_OUTBOX_SEND_TIMEOUT_MS:10000}
+    batch-size: ${SAGA_OUTBOX_BATCH_SIZE:10}
+    send-timeout-ms: ${SAGA_OUTBOX_SEND_TIMEOUT_MS:5000}
   topics:
     user-created: ${SAGA_TOPIC_USER_CREATED:user.created}
     notification-send: ${SAGA_TOPIC_NOTIFICATION_SEND:saga.notification.send}
