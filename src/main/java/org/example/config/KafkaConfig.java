@@ -14,6 +14,11 @@ public class KafkaConfig {
         this.topics = topics;
     }
 
+    @Bean
+    public NewTopic sagaOutboxEventTopic() {
+        return TopicBuilder.name("outbox.event.SagaInstance").partitions(3).replicas(1).build();
+    }
+
     // Saga orchestrator topics
     @Bean
     public NewTopic sagaUserCreatedTopic() {

@@ -91,6 +91,30 @@ public class OutboxEvent {
         if (createdAt == null) createdAt = Instant.now();
     }
 
+    public void markPublished() {
+        this.status = "PUBLISHED";
+        this.publishedAt = Instant.now();
+        this.lastError = null;
+    }
+
+    public void recordPublishFailure(Throwable failure) {
+        this.retryCount = (this.retryCount == null ? 0 : this.retryCount) + 1;
+        Throwable rootCause = failure;
+        while (rootCause != null && rootCause.getCause() != null
+                && (rootCause instanceof java.util.concurrent.ExecutionException
+                || rootCause instanceof java.util.concurrent.CompletionException)) {
+            rootCause = rootCause.getCause();
+        }
+        String message = rootCause == null ? "Unknown Kafka publishing failure" : rootCause.getMessage();
+        if (message == null || message.isBlank()) {
+            message = rootCause == null ? "Unknown Kafka publishing failure" : rootCause.getClass().getSimpleName();
+        }
+        this.lastError = message.length() > 2000 ? message.substring(0, 2000) : message;
+        if (this.retryCount >= (this.maxRetries == null ? 3 : this.maxRetries)) {
+            this.status = "FAILED";
+        }
+    }
+
     public UUID getId() { return id; }
     public String getCorrelationId() { return correlationId; }
     public UUID getSagaId() { return sagaId; }
