@@ -99,9 +99,15 @@ public class OutboxEvent {
 
     public void recordPublishFailure(Throwable failure) {
         this.retryCount = (this.retryCount == null ? 0 : this.retryCount) + 1;
-        String message = failure == null ? "Unknown Kafka publishing failure" : failure.getMessage();
+        Throwable rootCause = failure;
+        while (rootCause != null && rootCause.getCause() != null
+                && (rootCause instanceof java.util.concurrent.ExecutionException
+                || rootCause instanceof java.util.concurrent.CompletionException)) {
+            rootCause = rootCause.getCause();
+        }
+        String message = rootCause == null ? "Unknown Kafka publishing failure" : rootCause.getMessage();
         if (message == null || message.isBlank()) {
-            message = failure == null ? "Unknown Kafka publishing failure" : failure.getClass().getSimpleName();
+            message = rootCause == null ? "Unknown Kafka publishing failure" : rootCause.getClass().getSimpleName();
         }
         this.lastError = message.length() > 2000 ? message.substring(0, 2000) : message;
         if (this.retryCount >= (this.maxRetries == null ? 3 : this.maxRetries)) {
