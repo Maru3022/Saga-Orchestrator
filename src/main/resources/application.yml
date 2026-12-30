@@ -4,8 +4,8 @@ spring:
 
   datasource:
     url: ${POSTGRES_URL:jdbc:postgresql://localhost:5432/saga_orchestrator}
-    username: ${POSTGRES_USER:postgres}
-    password: ${POSTGRES_PASSWORD:postgres}
+    username: ${POSTGRES_USER:saga_app}
+    password: ${POSTGRES_PASSWORD:}
     hikari:
       maximum-pool-size: 10
       minimum-idle: 5
@@ -14,7 +14,7 @@ spring:
 
   jpa:
     hibernate:
-      ddl-auto: ${SPRING_JPA_HIBERNATE_DDL_AUTO:update}
+      ddl-auto: ${SPRING_JPA_HIBERNATE_DDL_AUTO:validate}
     properties:
       hibernate:
         dialect: org.hibernate.dialect.PostgreSQLDialect
@@ -115,7 +115,7 @@ management:
         include: health,info,prometheus,metrics
   endpoint:
     health:
-      show-details: always
+      show-details: never
       probes:
         enabled: true
   health:
@@ -127,7 +127,7 @@ management:
 logging:
   level:
     root: INFO
-    org.example: DEBUG
+    org.example: INFO
     org.springframework.kafka: INFO
   pattern:
     console: "%d{yyyy-MM-dd HH:mm:ss.SSS} - %logger{36} - %msg%n"

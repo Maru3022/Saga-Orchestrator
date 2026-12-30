@@ -88,8 +88,8 @@ class PostgresMigrationIT {
     private OutboxEventRepository outboxRepository;
 
     @Test
-    void v3AndV4UpgradeLegacyRowsAndTimeoutCompensatesInFlightSaga() {
-        assertThat(jdbc.queryForObject("select max(version) from flyway_schema_history", String.class)).isEqualTo("4");
+    void v3V4AndV5UpgradeLegacyRowsAndTimeoutCompensatesInFlightSaga() {
+        assertThat(jdbc.queryForObject("select max(version) from flyway_schema_history", String.class)).isEqualTo("5");
 
         OutboxEvent legacyOutbox = outboxRepository.findByCorrelationId("legacy-active").orElseThrow();
         assertThat(legacyOutbox.getAggregateType()).isEqualTo("SagaInstance");
