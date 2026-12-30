@@ -1,5 +1,6 @@
 package org.example.service;
 
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.apache.kafka.clients.producer.ProducerRecord;
 import org.example.model.OutboxEvent;
 import org.example.repository.OutboxEventRepository;
@@ -33,10 +34,12 @@ class SagaOutboxPublisherTest {
     private KafkaTemplate<String, String> kafkaTemplate;
 
     private SagaOutboxPublisher publisher;
+    private SimpleMeterRegistry meterRegistry;
 
     @BeforeEach
     void setUp() {
-        publisher = new SagaOutboxPublisher(repository, kafkaTemplate, 10, 1000);
+        meterRegistry = new SimpleMeterRegistry();
+        publisher = new SagaOutboxPublisher(repository, kafkaTemplate, 10, 1000, meterRegistry);
     }
 
     @Test
@@ -65,6 +68,18 @@ class SagaOutboxPublisherTest {
                 record.headers().lastHeader("event-type").value());
         assertEquals("PUBLISHED", event.getStatus());
         assertEquals(null, event.getLastError());
+    }
+
+    @Test
+    void exportsPendingAndFailedOutboxQueueMetrics() {
+        when(repository.lockPendingBatch(10)).thenReturn(List.of());
+        when(repository.countByStatus("PENDING")).thenReturn(7L);
+        when(repository.countByStatus("FAILED")).thenReturn(2L);
+
+        publisher.publishPending();
+
+        assertEquals(7.0, meterRegistry.get("saga_outbox_events_pending").gauge().value());
+        assertEquals(2.0, meterRegistry.get("saga_outbox_events_failed").gauge().value());
     }
 
     @Test
