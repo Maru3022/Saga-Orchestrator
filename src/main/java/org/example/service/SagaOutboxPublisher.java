@@ -1,5 +1,7 @@
 package org.example.service;
 
+import io.micrometer.core.instrument.Gauge;
+import io.micrometer.core.instrument.MeterRegistry;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.kafka.clients.producer.ProducerRecord;
 import org.example.model.OutboxEvent;
@@ -16,6 +18,7 @@ import java.util.List;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicLong;
 
 @Component
 @Slf4j
@@ -25,16 +28,25 @@ public class SagaOutboxPublisher {
     private final KafkaTemplate<String, String> kafkaTemplate;
     private final int batchSize;
     private final long sendTimeoutMs;
+    private final AtomicLong pendingCount = new AtomicLong();
+    private final AtomicLong failedCount = new AtomicLong();
 
     public SagaOutboxPublisher(
             OutboxEventRepository repository,
             @Qualifier("sagaKafkaTemplate") KafkaTemplate<String, String> kafkaTemplate,
             @Value("${saga.outbox.batch-size:10}") int batchSize,
-            @Value("${saga.outbox.send-timeout-ms:5000}") long sendTimeoutMs) {
+            @Value("${saga.outbox.send-timeout-ms:5000}") long sendTimeoutMs,
+            MeterRegistry meterRegistry) {
         this.repository = repository;
         this.kafkaTemplate = kafkaTemplate;
         this.batchSize = Math.max(1, batchSize);
         this.sendTimeoutMs = Math.max(1, sendTimeoutMs);
+        Gauge.builder("saga_outbox_events_pending", pendingCount, AtomicLong::get)
+                .description("Number of Saga outbox events waiting to be published")
+                .register(meterRegistry);
+        Gauge.builder("saga_outbox_events_failed", failedCount, AtomicLong::get)
+                .description("Number of Saga outbox events that exhausted publishing retries")
+                .register(meterRegistry);
     }
 
     /**
@@ -49,8 +61,9 @@ public class SagaOutboxPublisher {
     @Scheduled(fixedDelayString = "${saga.outbox.poll-interval-ms:1000}")
     @Transactional
     public void publishPending() {
-        List<OutboxEvent> pending = repository.lockPendingBatch(batchSize);
-        for (OutboxEvent event : pending) {
+        try {
+            List<OutboxEvent> pending = repository.lockPendingBatch(batchSize);
+            for (OutboxEvent event : pending) {
             ProducerRecord<String, String> record = new ProducerRecord<>(
                     event.getTopic(), event.getAggregateId(), event.getPayload());
             addHeader(record, "event-id", event.getId().toString());
@@ -74,6 +87,17 @@ public class SagaOutboxPublisher {
                         event.getId(), event.getRetryCount(), event.getMaxRetries(),
                         event.getStatus(), e);
             }
+        } finally {
+            refreshQueueMetrics();
+        }
+    }
+
+    private void refreshQueueMetrics() {
+        try {
+            pendingCount.set(repository.countByStatus("PENDING"));
+            failedCount.set(repository.countByStatus("FAILED"));
+        } catch (RuntimeException e) {
+            log.warn("Unable to refresh Saga outbox queue metrics", e);
         }
     }
 
