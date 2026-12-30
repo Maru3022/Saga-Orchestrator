@@ -14,6 +14,8 @@ import java.util.UUID;
 public interface OutboxEventRepository extends JpaRepository<OutboxEvent, UUID> {
     Optional<OutboxEvent> findByCorrelationId(String correlationId);
 
+    long countByStatus(String status);
+
     @Query(value = """
             SELECT *
             FROM outbox_events
