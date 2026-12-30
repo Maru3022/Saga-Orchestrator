@@ -83,8 +83,37 @@ class SagaOrchestratorTest {
         SagaEvent event = new SagaEvent("saga-1", "TRAINS", "SUCCESS", Map.of("key", "value"));
         orchestrator.handleEvent(event);
 
-        verify(stepHandler2, times(1)).processForward(any(SagaEvent.class));
-        verify(repository, atLeastOnce()).save(any(SagaState.class));
+        var inOrder = inOrder(repository, stepHandler2);
+        inOrder.verify(repository).save(argThat(saved -> saved == state
+                && "NUTRITION".equals(saved.getCurrentStep())
+                && Map.of("key", "value").equals(saved.getPayload())));
+        inOrder.verify(stepHandler2).processForward(argThat(next ->
+                "NUTRITION".equals(next.getStepName())
+                        && "START".equals(next.getStatus())
+                        && Map.of("key", "value").equals(next.getData())));
+    }
+
+    @Test
+    void nextStepReceivesOriginalPayloadMergedWithPreviousStepResult() {
+        SagaState state = new SagaState("saga-type", Map.of("userId", "user-1", "email", "user@example.com"));
+        state.setSagaId("saga-merge");
+        state.setCurrentStep("TRAINS");
+        state.setStatus(SagaState.STATUS_IN_PROGRESS);
+        when(repository.findById("saga-merge")).thenReturn(Optional.of(state));
+
+        SagaEvent response = new SagaEvent("saga-merge", "TRAINS", "SUCCESS",
+                Map.of("trainId", 42L, "created", true));
+        orchestrator.handleEvent(response);
+
+        verify(stepHandler2).processForward(argThat(next ->
+                "NUTRITION".equals(next.getStepName())
+                        && "user-1".equals(next.getData().get("userId"))
+                        && "user@example.com".equals(next.getData().get("email"))
+                        && Long.valueOf(42L).equals(next.getData().get("trainId"))
+                        && Boolean.TRUE.equals(next.getData().get("created"))));
+        org.junit.jupiter.api.Assertions.assertEquals("NUTRITION", state.getCurrentStep());
+        org.junit.jupiter.api.Assertions.assertEquals("user-1", state.getPayload().get("userId"));
+        org.junit.jupiter.api.Assertions.assertEquals(42L, state.getPayload().get("trainId"));
     }
 
     @Test
