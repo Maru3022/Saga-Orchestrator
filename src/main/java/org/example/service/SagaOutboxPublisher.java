@@ -64,28 +64,29 @@ public class SagaOutboxPublisher {
         try {
             List<OutboxEvent> pending = repository.lockPendingBatch(batchSize);
             for (OutboxEvent event : pending) {
-            ProducerRecord<String, String> record = new ProducerRecord<>(
-                    event.getTopic(), event.getAggregateId(), event.getPayload());
-            addHeader(record, "event-id", event.getId().toString());
-            addHeader(record, "event-type", event.getEventType());
-            addHeader(record, "aggregate-type", event.getAggregateType());
-            addHeader(record, "correlation-id", event.getCorrelationId());
+                ProducerRecord<String, String> record = new ProducerRecord<>(
+                        event.getTopic(), event.getAggregateId(), event.getPayload());
+                addHeader(record, "event-id", event.getId().toString());
+                addHeader(record, "event-type", event.getEventType());
+                addHeader(record, "aggregate-type", event.getAggregateType());
+                addHeader(record, "correlation-id", event.getCorrelationId());
 
-            try {
-                kafkaTemplate.send(record).get(sendTimeoutMs, TimeUnit.MILLISECONDS);
-                event.markPublished();
-                log.info("Published Saga outbox event id={}, type={}, topic={}",
-                        event.getId(), event.getEventType(), event.getTopic());
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                log.warn("Interrupted while publishing Saga outbox event {}; it remains pending",
-                        event.getId());
-                return;
-            } catch (ExecutionException | TimeoutException | RuntimeException e) {
-                event.recordPublishFailure(e);
-                log.error("Failed to publish Saga outbox event id={}, retry={}/{}, status={}",
-                        event.getId(), event.getRetryCount(), event.getMaxRetries(),
-                        event.getStatus(), e);
+                try {
+                    kafkaTemplate.send(record).get(sendTimeoutMs, TimeUnit.MILLISECONDS);
+                    event.markPublished();
+                    log.info("Published Saga outbox event id={}, type={}, topic={}",
+                            event.getId(), event.getEventType(), event.getTopic());
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    log.warn("Interrupted while publishing Saga outbox event {}; it remains pending",
+                            event.getId());
+                    return;
+                } catch (ExecutionException | TimeoutException | RuntimeException e) {
+                    event.recordPublishFailure(e);
+                    log.error("Failed to publish Saga outbox event id={}, retry={}/{}, status={}",
+                            event.getId(), event.getRetryCount(), event.getMaxRetries(),
+                            event.getStatus(), e);
+                }
             }
         } finally {
             refreshQueueMetrics();
