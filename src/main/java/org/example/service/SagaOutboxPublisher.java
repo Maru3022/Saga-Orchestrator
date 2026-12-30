@@ -29,8 +29,8 @@ public class SagaOutboxPublisher {
     public SagaOutboxPublisher(
             OutboxEventRepository repository,
             @Qualifier("sagaKafkaTemplate") KafkaTemplate<String, String> kafkaTemplate,
-            @Value("${saga.outbox.batch-size:50}") int batchSize,
-            @Value("${saga.outbox.send-timeout-ms:10000}") long sendTimeoutMs) {
+            @Value("${saga.outbox.batch-size:10}") int batchSize,
+            @Value("${saga.outbox.send-timeout-ms:5000}") long sendTimeoutMs) {
         this.repository = repository;
         this.kafkaTemplate = kafkaTemplate;
         this.batchSize = Math.max(1, batchSize);
