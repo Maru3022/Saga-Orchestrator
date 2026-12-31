@@ -153,6 +153,10 @@ public class SagaOrchestrator {
             return;
         }
 
+        if (SagaState.STATUS_COMPENSATING.equals(state.getStatus())) {
+            handleCompensationEvent(state, sagaEvent);
+            return;
+        }
         if (!SagaState.STATUS_IN_PROGRESS.equals(state.getStatus())) {
             log.warn("Ignoring saga event for non-active state - sagaId={}, status={}",
                     sagaEvent.getSagaId(), state.getStatus());
@@ -200,23 +204,117 @@ public class SagaOrchestrator {
         return Optional.empty();
     }
 
-    private void rollbackFailedStep(String failedStep, SagaEvent sagaEvent) {
-        int failedIndex = -1;
-        for (int i = 0; i < stepHandlers.size(); i++) {
-            if (stepHandlers.get(i).getStepName().equals(failedStep)) {
-                failedIndex = i;
-                break;
-            }
-        }
-
-        if (failedIndex == -1) {
-            log.warn("No handler found for failed step - sagaId={}, step={}", sagaEvent.getSagaId(), failedStep);
+    private void handleCompensationEvent(SagaState observed, SagaEvent event) {
+        String lockToken = sagaStateRepository.tryLock(observed.getSagaId()).orElse(null);
+        if (lockToken == null) {
+            log.info("Compensation acknowledgement is already being processed - sagaId={}", observed.getSagaId());
             return;
         }
+        try {
+            SagaState state = sagaStateRepository.findById(observed.getSagaId()).orElse(null);
+            boolean rollbackDone = "ROLLBACK".equals(event.getStatus());
+            boolean nonCompensatable = "FAILED".equals(event.getStatus())
+                    && "NON_COMPENSATABLE".equals(event.getErrorCode());
+            if (state == null || !SagaState.STATUS_COMPENSATING.equals(state.getStatus())
+                    || (!rollbackDone && !"FAILED".equals(event.getStatus()))
+                    || !Objects.equals(state.getCurrentStep(), event.getStepName())) {
+                log.warn("Ignoring stale or unexpected compensation event - sagaId={}, expectedStep={}, actualStep={}, status={}",
+                        observed.getSagaId(), state == null ? null : state.getCurrentStep(),
+                        event.getStepName(), event.getStatus());
+                return;
+            }
 
-        for (int i = failedIndex; i >= 0; i--) {
-            stepHandlers.get(i).processRollback(sagaEvent);
+            List<String> pending = new ArrayList<>(state.getCompensationPending());
+            if (pending.isEmpty() || !Objects.equals(pending.get(0), event.getStepName())) {
+                log.warn("Ignoring compensation acknowledgement not matching pending action - sagaId={}, step={}",
+                        state.getSagaId(), event.getStepName());
+                return;
+            }
+            if ("FAILED".equals(event.getStatus()) && !nonCompensatable) {
+                String error = "Compensation failed at step " + event.getStepName()
+                        + (event.getErrorCode() == null ? "" : " (" + event.getErrorCode() + ")");
+                state.setLastCompensationError(error);
+                if (state.getCompensationAttempts() >= maxCompensationAttempts) {
+                    state.setStatus(SagaState.STATUS_FAILED);
+                    state.setFailureReason((state.getFailureReason() == null ? "" : state.getFailureReason() + "; ")
+                            + error + "; compensation attempts exhausted");
+                    sagaStateRepository.save(state);
+                    log.error("Saga compensation attempts exhausted - sagaId={}, step={}, attempts={}",
+                            state.getSagaId(), event.getStepName(), state.getCompensationAttempts());
+                } else {
+                    sagaStateRepository.save(state);
+                    log.warn("Saga compensation failed and will be retried - sagaId={}, step={}, attempt={}/{}",
+                            state.getSagaId(), event.getStepName(), state.getCompensationAttempts(), maxCompensationAttempts);
+                }
+                return;
+            }
+            pending.remove(0);
+            state.setCompensationAttempts(0);
+            state.setLastCompensationError(null);
+            if (nonCompensatable) {
+                String warning = "Non-compensatable side effect at step " + event.getStepName();
+                state.setFailureReason(state.getFailureReason() == null
+                        ? warning : state.getFailureReason() + "; " + warning);
+                log.warn("Saga compensation cannot reverse external side effect - sagaId={}, step={}",
+                        state.getSagaId(), event.getStepName());
+            }
+            state.setCompensationPending(pending);
+            if (pending.isEmpty()) {
+                state.setStatus(SagaState.STATUS_FAILED);
+                state.setFailureReason(state.getFailureReason() == null
+                        ? "Saga compensated after failure" : state.getFailureReason());
+                sagaStateRepository.save(state);
+                return;
+            }
+            state.setCurrentStep(pending.get(0));
+            state.setCompensationAttempts(0);
+            state.setLastCompensationError(null);
+            sagaStateRepository.save(state);
+            dispatchCompensation(state);
+        } finally {
+            sagaStateRepository.unlock(observed.getSagaId(), lockToken);
         }
+    }
+
+    private void dispatchCompensation(SagaState state) {
+        List<String> pending = state.getCompensationPending();
+        if (pending == null || pending.isEmpty()) {
+            state.setStatus(SagaState.STATUS_FAILED);
+            sagaStateRepository.save(state);
+            return;
+        }
+        while (!pending.isEmpty()) {
+            String step = pending.get(0);
+            StepHandler handler = stepHandlers.stream()
+                    .filter(candidate -> candidate.getStepName().equals(step))
+                    .findFirst()
+                    .orElseThrow(() -> new IllegalStateException("No compensation handler for step " + step));
+            state.setCurrentStep(step);
+            if (handler.requiresRollbackAcknowledgement()) {
+                if (state.getCompensationAttempts() >= maxCompensationAttempts) {
+                    state.setStatus(SagaState.STATUS_FAILED);
+                    state.setFailureReason((state.getFailureReason() == null ? "" : state.getFailureReason() + "; ")
+                            + "Compensation attempts exhausted at step " + step);
+                    sagaStateRepository.save(state);
+                    log.error("Saga compensation attempts exhausted before dispatch - sagaId={}, step={}, attempts={}",
+                            state.getSagaId(), step, state.getCompensationAttempts());
+                    return;
+                }
+                state.setCompensationAttempts(state.getCompensationAttempts() + 1);
+                sagaStateRepository.save(state);
+                handler.processRollback(new SagaEvent(
+                        state.getSagaId(), step, "ROLLBACK", state.getPayload()));
+                return;
+            }
+            log.info("Skipping acknowledgement for local no-op compensation - sagaId={}, step={}",
+                    state.getSagaId(), step);
+            pending.remove(0);
+            state.setCompensationPending(pending);
+        }
+        state.setStatus(SagaState.STATUS_FAILED);
+        state.setFailureReason(state.getFailureReason() == null
+                ? "Saga compensated after failure" : state.getFailureReason());
+        sagaStateRepository.save(state);
     }
 
     /**
@@ -233,8 +331,23 @@ public class SagaOrchestrator {
                         || SagaState.STATUS_COMPENSATING.equals(current.getStatus())), null);
     }
 
+    /**
+     * Re-dispatches the first unacknowledged compensation for a saga left COMPENSATING.
+     * The command must be idempotent at the service boundary because a crash can occur
+     * after Kafka accepts a command but before its acknowledgement is persisted.
+     */
+    public void resumeCompensation(SagaState observed) {
+        if (observed == null || !SagaState.STATUS_COMPENSATING.equals(observed.getStatus())) {
+            return;
+        }
+        compensateState(observed.getSagaId(), observed.getFailureReason(), current ->
+                current.getUpdatedAt() == observed.getUpdatedAt()
+                        && SagaState.STATUS_COMPENSATING.equals(current.getStatus()), null);
+    }
+
     private void compensateState(String sagaId, String reason, Predicate<SagaState> eligible, SagaEvent failedEvent) {
-        if (!sagaStateRepository.tryLock(sagaId)) {
+        String lockToken = sagaStateRepository.tryLock(sagaId).orElse(null);
+        if (lockToken == null) {
             log.warn("Saga state {} is already being compensated", sagaId);
             return;
         }
@@ -246,26 +359,45 @@ public class SagaOrchestrator {
             String failedStep = failedEvent != null ? failedEvent.getStepName() : state.getCurrentStep();
             log.warn("Compensating saga state {} at step {}: {}", sagaId, failedStep, reason);
 
+            if (SagaState.STATUS_IN_PROGRESS.equals(state.getStatus())
+                    || (SagaState.STATUS_COMPENSATING.equals(state.getStatus())
+                    && (state.getCompensationPending() == null || state.getCompensationPending().isEmpty()))) {
+                int failedIndex = -1;
+                for (int i = 0; i < stepHandlers.size(); i++) {
+                    if (stepHandlers.get(i).getStepName().equals(failedStep)) {
+                        failedIndex = i;
+                        break;
+                    }
+                }
+                if (failedIndex < 0) {
+                    throw new IllegalStateException("No handler found for failed step " + failedStep);
+                }
+                List<String> pending = new ArrayList<>();
+                for (int i = failedIndex; i >= 0; i--) {
+                    pending.add(stepHandlers.get(i).getStepName());
+                }
+                state.setCompensationPending(pending);
+                if (failedEvent != null && failedEvent.getData() != null && !failedEvent.getData().isEmpty()) {
+                    Map<String, Object> merged = new HashMap<>();
+                    if (state.getPayload() != null) {
+                        merged.putAll(state.getPayload());
+                    }
+                    merged.putAll(failedEvent.getData());
+                    state.setPayload(merged);
+                }
+            }
             state.setStatus(SagaState.STATUS_COMPENSATING);
             state.setFailureReason(reason);
-            state.setCurrentStep(failedStep);
-            if (failedEvent != null && failedEvent.getData() != null && !failedEvent.getData().isEmpty()) {
-                Map<String, Object> merged = new HashMap<>();
-                if (state.getPayload() != null) {
-                    merged.putAll(state.getPayload());
-                }
-                merged.putAll(failedEvent.getData());
-                state.setPayload(merged);
+            if (state.getCompensationPending() == null || state.getCompensationPending().isEmpty()) {
+                state.setStatus(SagaState.STATUS_FAILED);
+                sagaStateRepository.save(state);
+                return;
             }
+            state.setCurrentStep(state.getCompensationPending().get(0));
             sagaStateRepository.save(state);
-
-            String status = failedEvent != null ? failedEvent.getStatus() : "TIMEOUT";
-            rollbackFailedStep(failedStep, new SagaEvent(sagaId, failedStep, status, state.getPayload()));
-
-            state.setStatus(SagaState.STATUS_FAILED);
-            sagaStateRepository.save(state);
+            dispatchCompensation(state);
         } finally {
-            sagaStateRepository.unlock(sagaId);
+            sagaStateRepository.unlock(sagaId, lockToken);
         }
     }
 

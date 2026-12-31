@@ -21,6 +21,9 @@ public class SagaState implements Serializable {
     private Map<String, Object> payload;
     private long createdAt;
     private long updatedAt;
+    private java.util.List<String> compensationPending = new java.util.ArrayList<>();
+    private int compensationAttempts;
+    private String lastCompensationError;
 
     public SagaState() {}
 
@@ -63,4 +66,15 @@ public class SagaState implements Serializable {
 
     public long getUpdatedAt() { return updatedAt; }
     public void setUpdatedAt(long updatedAt) { this.updatedAt = updatedAt; }
+
+    public java.util.List<String> getCompensationPending() { return compensationPending; }
+    public void setCompensationPending(java.util.List<String> compensationPending) {
+        this.compensationPending = compensationPending == null
+                ? new java.util.ArrayList<>() : new java.util.ArrayList<>(compensationPending);
+    }
+
+    public int getCompensationAttempts() { return compensationAttempts; }
+    public void setCompensationAttempts(int compensationAttempts) { this.compensationAttempts = compensationAttempts; }
+    public String getLastCompensationError() { return lastCompensationError; }
+    public void setLastCompensationError(String lastCompensationError) { this.lastCompensationError = lastCompensationError; }
 }

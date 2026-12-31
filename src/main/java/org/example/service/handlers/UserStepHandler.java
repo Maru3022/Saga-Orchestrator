@@ -25,5 +25,10 @@ public class UserStepHandler implements StepHandler {
     }
 
     @Override
+    public boolean requiresRollbackAcknowledgement() {
+        return false;
+    }
+
+    @Override
     public String getStepName() { return STEP; }
 }
