@@ -2,6 +2,8 @@ package org.example.repository;
 
 import org.example.model.SagaState;
 import org.springframework.data.redis.core.RedisTemplate;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.stereotype.Repository;
 
 import java.time.Duration;
@@ -18,10 +20,17 @@ public class SagaStateRepository {
     private static final Duration TTL = Duration.ofDays(7);
     private static final Duration LOCK_TTL = Duration.ofMinutes(5);
 
-    private final RedisTemplate<String, SagaState> redisTemplate;
+    private static final DefaultRedisScript<Long> RELEASE_LOCK_SCRIPT = new DefaultRedisScript<>(
+            "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end",
+            Long.class);
 
-    public SagaStateRepository(RedisTemplate<String, SagaState> redisTemplate) {
+    private final RedisTemplate<String, SagaState> redisTemplate;
+    private final StringRedisTemplate lockRedisTemplate;
+
+    public SagaStateRepository(RedisTemplate<String, SagaState> redisTemplate,
+                               StringRedisTemplate lockRedisTemplate) {
         this.redisTemplate = redisTemplate;
+        this.lockRedisTemplate = lockRedisTemplate;
     }
 
     public void save(SagaState state) {
@@ -56,14 +65,22 @@ public class SagaStateRepository {
         return result;
     }
 
-    public boolean tryLock(String sagaId) {
-        SagaState marker = new SagaState();
-        marker.setSagaId(sagaId);
-        return Boolean.TRUE.equals(redisTemplate.opsForValue().setIfAbsent(LOCK_PREFIX + sagaId, marker, LOCK_TTL));
+    public Optional<String> tryLock(String sagaId) {
+        String token = java.util.UUID.randomUUID().toString();
+        Boolean acquired = lockRedisTemplate.opsForValue()
+                .setIfAbsent(LOCK_PREFIX + sagaId, token, LOCK_TTL);
+        return Boolean.TRUE.equals(acquired) ? Optional.of(token) : Optional.empty();
     }
 
-    public void unlock(String sagaId) {
-        redisTemplate.delete(LOCK_PREFIX + sagaId);
+    /**
+     * Releases a lock only when the caller still owns its token. This prevents a worker whose
+     * lease expired from deleting a newer worker's lock.
+     */
+    public void unlock(String sagaId, String token) {
+        if (token == null || token.isBlank()) {
+            return;
+        }
+        lockRedisTemplate.execute(RELEASE_LOCK_SCRIPT, List.of(LOCK_PREFIX + sagaId), token);
     }
 
     public void delete(String sagaId) {
