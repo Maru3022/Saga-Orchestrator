@@ -32,6 +32,8 @@ class SagaOrchestratorTest {
 
         when(stepHandler1.getStepName()).thenReturn("TRAINS");
         when(stepHandler2.getStepName()).thenReturn("NUTRITION");
+        when(stepHandler1.requiresRollbackAcknowledgement()).thenReturn(true);
+        when(stepHandler2.requiresRollbackAcknowledgement()).thenReturn(true);
 
         var sagaInstanceRepository = mock(org.example.repository.SagaInstanceRepository.class);
         var kafkaTemplate = mock(org.springframework.kafka.core.KafkaTemplate.class);
