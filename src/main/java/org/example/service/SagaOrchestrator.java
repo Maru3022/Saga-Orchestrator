@@ -260,15 +260,28 @@ public class SagaOrchestrator {
             sagaStateRepository.save(state);
             return;
         }
-        String step = pending.get(0);
-        StepHandler handler = stepHandlers.stream()
-                .filter(candidate -> candidate.getStepName().equals(step))
-                .findFirst()
-                .orElseThrow(() -> new IllegalStateException("No compensation handler for step " + step));
-        state.setCurrentStep(step);
+        while (!pending.isEmpty()) {
+            String step = pending.get(0);
+            StepHandler handler = stepHandlers.stream()
+                    .filter(candidate -> candidate.getStepName().equals(step))
+                    .findFirst()
+                    .orElseThrow(() -> new IllegalStateException("No compensation handler for step " + step));
+            state.setCurrentStep(step);
+            if (handler.requiresRollbackAcknowledgement()) {
+                sagaStateRepository.save(state);
+                handler.processRollback(new SagaEvent(
+                        state.getSagaId(), step, "ROLLBACK", state.getPayload()));
+                return;
+            }
+            log.info("Skipping acknowledgement for local no-op compensation - sagaId={}, step={}",
+                    state.getSagaId(), step);
+            pending.remove(0);
+            state.setCompensationPending(pending);
+        }
+        state.setStatus(SagaState.STATUS_FAILED);
+        state.setFailureReason(state.getFailureReason() == null
+                ? "Saga compensated after failure" : state.getFailureReason());
         sagaStateRepository.save(state);
-        handler.processRollback(new SagaEvent(
-                state.getSagaId(), step, "ROLLBACK", state.getPayload()));
     }
 
     /**
