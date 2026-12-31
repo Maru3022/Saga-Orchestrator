@@ -6,6 +6,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.data.redis.core.RedisTemplate;
 import org.springframework.data.redis.core.ValueOperations;
+import org.springframework.data.redis.core.StringRedisTemplate;
 
 import java.util.List;
 import java.util.Optional;
@@ -20,6 +21,7 @@ class SagaStateRepositoryTest {
 
     private RedisTemplate<String, SagaState> redisTemplate;
     private ValueOperations<String, SagaState> valueOperations;
+    private StringRedisTemplate lockRedisTemplate;
     private SagaStateRepository repository;
 
     @BeforeEach
@@ -28,7 +30,8 @@ class SagaStateRepositoryTest {
         redisTemplate = mock(RedisTemplate.class);
         valueOperations = mock(ValueOperations.class);
         when(redisTemplate.opsForValue()).thenReturn(valueOperations);
-        repository = new SagaStateRepository(redisTemplate);
+        lockRedisTemplate = mock(StringRedisTemplate.class);
+        repository = new SagaStateRepository(redisTemplate, lockRedisTemplate);
     }
 
     @Test
