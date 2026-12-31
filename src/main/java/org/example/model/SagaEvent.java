@@ -12,6 +12,7 @@ public class SagaEvent implements Serializable {
     private String commandId;
     private String operation;
     private Integer eventVersion;
+    private String errorCode;
 
     public SagaEvent() {}
 
@@ -60,4 +61,6 @@ public class SagaEvent implements Serializable {
     public void setOperation(String operation) { this.operation = operation; }
     public Integer getEventVersion() { return eventVersion; }
     public void setEventVersion(Integer eventVersion) { this.eventVersion = eventVersion; }
+    public String getErrorCode() { return errorCode; }
+    public void setErrorCode(String errorCode) { this.errorCode = errorCode; }
 }
