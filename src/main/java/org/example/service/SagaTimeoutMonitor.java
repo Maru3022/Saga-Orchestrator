@@ -30,6 +30,9 @@ public class SagaTimeoutMonitor {
     @Value("${saga.timeout-batch-size:100}")
     private int batchSize = 100;
 
+    @Value("${saga.compensation.retry-delay-ms:30000}")
+    private long compensationRetryDelayMs = 30000;
+
     @Scheduled(fixedDelayString = "${saga.timeout-check-interval-ms:30000}",
             initialDelayString = "${saga.timeout-check-initial-delay-ms:30000}")
     public void checkStuckSagas() {
@@ -70,7 +73,13 @@ public class SagaTimeoutMonitor {
     void checkStuckSagaStates() {
         for (SagaState state : sagaStateRepository.findAllUnfinished()) {
             long age = System.currentTimeMillis() - state.getUpdatedAt();
-            if (age > timeoutMs) {
+            if (SagaState.STATUS_COMPENSATING.equals(state.getStatus())) {
+                if (age >= compensationRetryDelayMs) {
+                    log.warn("Retrying pending compensation - sagaId={}, step={}, ageMs={}, attempt={}",
+                            state.getSagaId(), state.getCurrentStep(), age, state.getCompensationAttempts());
+                    sagaOrchestrator.resumeCompensation(state);
+                }
+            } else if (age >= timeoutMs) {
                 log.warn("Saga {} stuck in {} at step {} ({} ms), triggering compensation",
                         state.getSagaId(), state.getStatus(), state.getCurrentStep(), age);
                 sagaOrchestrator.failAndRollback(state, "Timeout waiting for step " + state.getCurrentStep());
