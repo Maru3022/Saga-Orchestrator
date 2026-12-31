@@ -223,7 +223,7 @@ class SagaOrchestratorTest {
         state.setCurrentStep("NUTRITION");
         when(repository.findById("saga-6")).thenReturn(Optional.of(state));
         when(repository.tryLock("saga-6")).thenReturn(true);
-        doThrow(new IllegalStateException("crash")).when(stepHandler1).processRollback(any());
+        doThrow(new IllegalStateException("crash")).when(stepHandler2).processRollback(any());
 
         org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class, () ->
                 orchestrator.handleEvent(new SagaEvent("saga-6", "NUTRITION", "FAILED", Map.of("key", "response"))));
@@ -232,7 +232,9 @@ class SagaOrchestratorTest {
         org.junit.jupiter.api.Assertions.assertEquals("NUTRITION", state.getCurrentStep());
         org.junit.jupiter.api.Assertions.assertEquals(Map.of("key", "response", "programId", "p-1"), state.getPayload());
         verify(stepHandler2).processRollback(org.mockito.ArgumentMatchers.argThat(e ->
-                Map.of("key", "response", "programId", "p-1").equals(e.getData())));
+                "NUTRITION".equals(e.getStepName())
+                        && Map.of("key", "response", "programId", "p-1").equals(e.getData())));
+        verify(stepHandler1, never()).processRollback(any());
         verify(repository).unlock("saga-6");
     }
 }
