@@ -145,7 +145,7 @@ class SagaOrchestratorTest {
     }
 
     @Test
-    void redisTimeoutRollsBackInReverseOrderOnce() {
+    void redisTimeoutCompensatesInReverseOrderAndWaitsForAcknowledgements() {
         SagaState state = new SagaState("saga-type", Map.of());
         state.setSagaId("saga-2");
         state.setCurrentStep("NUTRITION");
@@ -153,12 +153,16 @@ class SagaOrchestratorTest {
         when(repository.tryLock("saga-2")).thenReturn(true);
 
         orchestrator.failAndRollback(state, "timeout");
-        orchestrator.failAndRollback(state, "timeout");
 
-        var inOrder = inOrder(stepHandler2, stepHandler1);
-        inOrder.verify(stepHandler2).processRollback(any(SagaEvent.class));
-        inOrder.verify(stepHandler1).processRollback(any(SagaEvent.class));
-        verify(stepHandler2, times(1)).processRollback(any(SagaEvent.class));
+        verify(stepHandler2).processRollback(any(SagaEvent.class));
+        verify(stepHandler1, never()).processRollback(any());
+        org.junit.jupiter.api.Assertions.assertEquals(SagaState.STATUS_COMPENSATING, state.getStatus());
+
+        orchestrator.handleEvent(new SagaEvent("saga-2", "NUTRITION", "ROLLBACK", Map.of()));
+        verify(stepHandler1).processRollback(any(SagaEvent.class));
+        org.junit.jupiter.api.Assertions.assertEquals(SagaState.STATUS_COMPENSATING, state.getStatus());
+
+        orchestrator.handleEvent(new SagaEvent("saga-2", "TRAINS", "ROLLBACK", Map.of()));
         org.junit.jupiter.api.Assertions.assertEquals(SagaState.STATUS_FAILED, state.getStatus());
     }
 
