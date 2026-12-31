@@ -204,32 +204,43 @@ public class SagaOrchestrator {
         return Optional.empty();
     }
 
-    private void handleCompensationEvent(SagaState state, SagaEvent event) {
-        if (!"ROLLBACK".equals(event.getStatus())
-                || !Objects.equals(state.getCurrentStep(), event.getStepName())) {
-            log.warn("Ignoring stale or unexpected compensation event - sagaId={}, expectedStep={}, actualStep={}, status={}",
-                    state.getSagaId(), state.getCurrentStep(), event.getStepName(), event.getStatus());
+    private void handleCompensationEvent(SagaState observed, SagaEvent event) {
+        if (!sagaStateRepository.tryLock(observed.getSagaId())) {
+            log.info("Compensation acknowledgement is already being processed - sagaId={}", observed.getSagaId());
             return;
         }
+        try {
+            SagaState state = sagaStateRepository.findById(observed.getSagaId()).orElse(null);
+            if (state == null || !SagaState.STATUS_COMPENSATING.equals(state.getStatus())
+                    || !"ROLLBACK".equals(event.getStatus())
+                    || !Objects.equals(state.getCurrentStep(), event.getStepName())) {
+                log.warn("Ignoring stale or unexpected compensation event - sagaId={}, expectedStep={}, actualStep={}, status={}",
+                        observed.getSagaId(), state == null ? null : state.getCurrentStep(),
+                        event.getStepName(), event.getStatus());
+                return;
+            }
 
-        List<String> pending = new ArrayList<>(state.getCompensationPending());
-        if (pending.isEmpty() || !Objects.equals(pending.get(0), event.getStepName())) {
-            log.warn("Ignoring compensation acknowledgement not matching pending action - sagaId={}, step={}",
-                    state.getSagaId(), event.getStepName());
-            return;
-        }
-        pending.remove(0);
-        state.setCompensationPending(pending);
-        if (pending.isEmpty()) {
-            state.setStatus(SagaState.STATUS_FAILED);
-            state.setFailureReason(state.getFailureReason() == null
-                    ? "Saga compensated after failure" : state.getFailureReason());
+            List<String> pending = new ArrayList<>(state.getCompensationPending());
+            if (pending.isEmpty() || !Objects.equals(pending.get(0), event.getStepName())) {
+                log.warn("Ignoring compensation acknowledgement not matching pending action - sagaId={}, step={}",
+                        state.getSagaId(), event.getStepName());
+                return;
+            }
+            pending.remove(0);
+            state.setCompensationPending(pending);
+            if (pending.isEmpty()) {
+                state.setStatus(SagaState.STATUS_FAILED);
+                state.setFailureReason(state.getFailureReason() == null
+                        ? "Saga compensated after failure" : state.getFailureReason());
+                sagaStateRepository.save(state);
+                return;
+            }
+            state.setCurrentStep(pending.get(0));
             sagaStateRepository.save(state);
-            return;
+            dispatchCompensation(state);
+        } finally {
+            sagaStateRepository.unlock(observed.getSagaId());
         }
-        state.setCurrentStep(pending.get(0));
-        sagaStateRepository.save(state);
-        dispatchCompensation(state);
     }
 
     private void dispatchCompensation(SagaState state) {
@@ -291,7 +302,9 @@ public class SagaOrchestrator {
             String failedStep = failedEvent != null ? failedEvent.getStepName() : state.getCurrentStep();
             log.warn("Compensating saga state {} at step {}: {}", sagaId, failedStep, reason);
 
-            if (SagaState.STATUS_IN_PROGRESS.equals(state.getStatus())) {
+            if (SagaState.STATUS_IN_PROGRESS.equals(state.getStatus())
+                    || (SagaState.STATUS_COMPENSATING.equals(state.getStatus())
+                    && (state.getCompensationPending() == null || state.getCompensationPending().isEmpty()))) {
                 int failedIndex = -1;
                 for (int i = 0; i < stepHandlers.size(); i++) {
                     if (stepHandlers.get(i).getStepName().equals(failedStep)) {
