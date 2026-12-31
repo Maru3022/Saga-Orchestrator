@@ -126,7 +126,7 @@ class SagaOrchestratorTest {
         state.setStatus(SagaState.STATUS_IN_PROGRESS);
 
         when(repository.findById("saga-1")).thenReturn(Optional.of(state));
-        when(repository.tryLock("saga-1")).thenReturn(true);
+        when(repository.tryLock("saga-1")).thenReturn(Optional.of("lock-token"));
 
         orchestrator.handleEvent(new SagaEvent("saga-1", "NUTRITION", "FAILED", Map.of("key", "value")));
 
@@ -143,7 +143,7 @@ class SagaOrchestratorTest {
         orchestrator.handleEvent(new SagaEvent("saga-1", "TRAINS", "ROLLBACK", Map.of()));
         org.junit.jupiter.api.Assertions.assertEquals(SagaState.STATUS_FAILED, state.getStatus());
         org.junit.jupiter.api.Assertions.assertTrue(state.getCompensationPending().isEmpty());
-        verify(repository, times(3)).unlock("saga-1");
+        verify(repository, times(3)).unlock("saga-1", "lock-token");
     }
 
     @Test
@@ -171,7 +171,7 @@ class SagaOrchestratorTest {
         state.setSagaId("saga-2");
         state.setCurrentStep("NUTRITION");
         when(repository.findById("saga-2")).thenReturn(Optional.of(state));
-        when(repository.tryLock("saga-2")).thenReturn(true);
+        when(repository.tryLock("saga-2")).thenReturn(Optional.of("lock-token"));
 
         orchestrator.failAndRollback(state, "timeout");
 
@@ -193,7 +193,7 @@ class SagaOrchestratorTest {
         state.setSagaId("saga-3");
         state.setCurrentStep("NUTRITION");
         when(repository.findById("saga-3")).thenReturn(Optional.of(state));
-        when(repository.tryLock("saga-3")).thenReturn(false);
+        when(repository.tryLock("saga-3")).thenReturn(Optional.empty());
 
         orchestrator.failAndRollback(state, "timeout");
 
@@ -213,14 +213,14 @@ class SagaOrchestratorTest {
         current.setCurrentStep("NUTRITION");
         current.setUpdatedAt(2000L);
         when(repository.findById("saga-4")).thenReturn(Optional.of(current));
-        when(repository.tryLock("saga-4")).thenReturn(true);
+        when(repository.tryLock("saga-4")).thenReturn(Optional.of("lock-token"));
 
         orchestrator.failAndRollback(observed, "timeout");
 
         verify(stepHandler1, never()).processRollback(any());
         verify(stepHandler2, never()).processRollback(any());
         org.junit.jupiter.api.Assertions.assertEquals(SagaState.STATUS_IN_PROGRESS, current.getStatus());
-        verify(repository).unlock("saga-4");
+        verify(repository).unlock("saga-4", "lock-token");
     }
 
     @Test
@@ -231,7 +231,7 @@ class SagaOrchestratorTest {
         state.setStatus(SagaState.STATUS_COMPENSATING);
         state.setCompensationPending(List.of("NUTRITION", "TRAINS"));
         when(repository.findById("saga-5")).thenReturn(Optional.of(state));
-        when(repository.tryLock("saga-5")).thenReturn(true);
+        when(repository.tryLock("saga-5")).thenReturn(Optional.of("lock-token"));
 
         orchestrator.failAndRollback(state, "timeout");
 
@@ -247,7 +247,7 @@ class SagaOrchestratorTest {
         state.setSagaId("saga-6");
         state.setCurrentStep("NUTRITION");
         when(repository.findById("saga-6")).thenReturn(Optional.of(state));
-        when(repository.tryLock("saga-6")).thenReturn(true);
+        when(repository.tryLock("saga-6")).thenReturn(Optional.of("lock-token"));
         doThrow(new IllegalStateException("crash")).when(stepHandler2).processRollback(any());
 
         org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class, () ->
@@ -260,6 +260,6 @@ class SagaOrchestratorTest {
                 "NUTRITION".equals(e.getStepName())
                         && Map.of("key", "response", "programId", "p-1").equals(e.getData())));
         verify(stepHandler1, never()).processRollback(any());
-        verify(repository).unlock("saga-6");
+        verify(repository).unlock("saga-6", "lock-token");
     }
 }
