@@ -211,8 +211,11 @@ public class SagaOrchestrator {
         }
         try {
             SagaState state = sagaStateRepository.findById(observed.getSagaId()).orElse(null);
+            boolean rollbackDone = "ROLLBACK".equals(event.getStatus());
+            boolean nonCompensatable = "FAILED".equals(event.getStatus())
+                    && "NON_COMPENSATABLE".equals(event.getErrorCode());
             if (state == null || !SagaState.STATUS_COMPENSATING.equals(state.getStatus())
-                    || !"ROLLBACK".equals(event.getStatus())
+                    || (!rollbackDone && !nonCompensatable)
                     || !Objects.equals(state.getCurrentStep(), event.getStepName())) {
                 log.warn("Ignoring stale or unexpected compensation event - sagaId={}, expectedStep={}, actualStep={}, status={}",
                         observed.getSagaId(), state == null ? null : state.getCurrentStep(),
@@ -227,6 +230,13 @@ public class SagaOrchestrator {
                 return;
             }
             pending.remove(0);
+            if (nonCompensatable) {
+                String warning = "Non-compensatable side effect at step " + event.getStepName();
+                state.setFailureReason(state.getFailureReason() == null
+                        ? warning : state.getFailureReason() + "; " + warning);
+                log.warn("Saga compensation cannot reverse external side effect - sagaId={}, step={}",
+                        state.getSagaId(), event.getStepName());
+            }
             state.setCompensationPending(pending);
             if (pending.isEmpty()) {
                 state.setStatus(SagaState.STATUS_FAILED);
