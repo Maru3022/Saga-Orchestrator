@@ -42,6 +42,7 @@ class UserStepHandlerTest {
         orchestrator.failAndRollback(state, "timeout");
 
         assertEquals(SagaState.STATUS_FAILED, state.getStatus());
+        assertEquals(List.of(), state.getCompensationPending());
         verify(notification, never()).processRollback(any());
         verifyNoInteractions(kafkaTemplate);
     }
