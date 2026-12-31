@@ -37,7 +37,7 @@ class UserStepHandlerTest {
         state.setSagaId("saga-u");
         state.setCurrentStep(UserStepHandler.STEP);
         when(stateRepository.findById("saga-u")).thenReturn(Optional.of(state));
-        when(stateRepository.tryLock("saga-u")).thenReturn(true);
+        when(stateRepository.tryLock("saga-u")).thenReturn(Optional.of("lock-token"));
 
         orchestrator.failAndRollback(state, "timeout");
 
