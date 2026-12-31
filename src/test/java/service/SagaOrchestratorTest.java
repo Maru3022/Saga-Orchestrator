@@ -154,7 +154,7 @@ class SagaOrchestratorTest {
         state.setStatus(SagaState.STATUS_COMPENSATING);
         state.setCompensationPending(List.of("NOTIFICATION"));
         when(repository.findById("saga-notification")).thenReturn(Optional.of(state));
-        when(repository.tryLock("saga-notification")).thenReturn(true);
+        when(repository.tryLock("saga-notification")).thenReturn(Optional.of("lock-token"));
 
         SagaEvent response = new SagaEvent("saga-notification", "NOTIFICATION", "FAILED", Map.of());
         response.setErrorCode("NON_COMPENSATABLE");
