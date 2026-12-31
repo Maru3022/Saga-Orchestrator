@@ -117,7 +117,7 @@ class SagaOrchestratorTest {
     }
 
     @Test
-    void testHandleEvent_Rollback() {
+    void compensationWaitsForEachRollbackAcknowledgementBeforeCompleting() {
         SagaState state = new SagaState("saga-type", Map.of("key", "value"));
         state.setSagaId("saga-1");
         state.setCurrentStep("NUTRITION");
@@ -126,14 +126,22 @@ class SagaOrchestratorTest {
         when(repository.findById("saga-1")).thenReturn(Optional.of(state));
         when(repository.tryLock("saga-1")).thenReturn(true);
 
-        SagaEvent event = new SagaEvent("saga-1", "NUTRITION", "FAILED", Map.of("key", "value"));
-        orchestrator.handleEvent(event);
+        orchestrator.handleEvent(new SagaEvent("saga-1", "NUTRITION", "FAILED", Map.of("key", "value")));
 
-        var inOrder = inOrder(stepHandler2, stepHandler1);
-        inOrder.verify(stepHandler2).processRollback(any(SagaEvent.class));
-        inOrder.verify(stepHandler1).processRollback(any(SagaEvent.class));
+        org.junit.jupiter.api.Assertions.assertEquals(SagaState.STATUS_COMPENSATING, state.getStatus());
+        org.junit.jupiter.api.Assertions.assertEquals(List.of("NUTRITION", "TRAINS"), state.getCompensationPending());
+        verify(stepHandler2).processRollback(argThat(event -> "NUTRITION".equals(event.getStepName())));
+        verify(stepHandler1, never()).processRollback(any());
+
+        orchestrator.handleEvent(new SagaEvent("saga-1", "NUTRITION", "ROLLBACK", Map.of()));
+        org.junit.jupiter.api.Assertions.assertEquals(SagaState.STATUS_COMPENSATING, state.getStatus());
+        org.junit.jupiter.api.Assertions.assertEquals(List.of("TRAINS"), state.getCompensationPending());
+        verify(stepHandler1).processRollback(argThat(event -> "TRAINS".equals(event.getStepName())));
+
+        orchestrator.handleEvent(new SagaEvent("saga-1", "TRAINS", "ROLLBACK", Map.of()));
         org.junit.jupiter.api.Assertions.assertEquals(SagaState.STATUS_FAILED, state.getStatus());
-        verify(repository).unlock("saga-1");
+        org.junit.jupiter.api.Assertions.assertTrue(state.getCompensationPending().isEmpty());
+        verify(repository, times(3)).unlock("saga-1");
     }
 
     @Test
@@ -191,19 +199,21 @@ class SagaOrchestratorTest {
     }
 
     @Test
-    void redisInterruptedCompensationIsResumed() {
+    void redisInterruptedCompensationIsResumedFromPersistedPendingStep() {
         SagaState state = new SagaState("saga-type", Map.of());
         state.setSagaId("saga-5");
         state.setCurrentStep("NUTRITION");
         state.setStatus(SagaState.STATUS_COMPENSATING);
+        state.setCompensationPending(List.of("NUTRITION", "TRAINS"));
         when(repository.findById("saga-5")).thenReturn(Optional.of(state));
         when(repository.tryLock("saga-5")).thenReturn(true);
 
         orchestrator.failAndRollback(state, "timeout");
 
-        verify(stepHandler2).processRollback(any(SagaEvent.class));
-        verify(stepHandler1).processRollback(any(SagaEvent.class));
-        org.junit.jupiter.api.Assertions.assertEquals(SagaState.STATUS_FAILED, state.getStatus());
+        verify(stepHandler2).processRollback(argThat(event -> "NUTRITION".equals(event.getStepName())));
+        verify(stepHandler1, never()).processRollback(any());
+        org.junit.jupiter.api.Assertions.assertEquals(SagaState.STATUS_COMPENSATING, state.getStatus());
+        org.junit.jupiter.api.Assertions.assertEquals(List.of("NUTRITION", "TRAINS"), state.getCompensationPending());
     }
 
     @Test
