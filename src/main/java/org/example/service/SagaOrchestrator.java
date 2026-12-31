@@ -205,7 +205,8 @@ public class SagaOrchestrator {
     }
 
     private void handleCompensationEvent(SagaState observed, SagaEvent event) {
-        if (!sagaStateRepository.tryLock(observed.getSagaId())) {
+        String lockToken = sagaStateRepository.tryLock(observed.getSagaId()).orElse(null);
+        if (lockToken == null) {
             log.info("Compensation acknowledgement is already being processed - sagaId={}", observed.getSagaId());
             return;
         }
@@ -249,7 +250,7 @@ public class SagaOrchestrator {
             sagaStateRepository.save(state);
             dispatchCompensation(state);
         } finally {
-            sagaStateRepository.unlock(observed.getSagaId());
+            sagaStateRepository.unlock(observed.getSagaId(), lockToken);
         }
     }
 
@@ -313,7 +314,8 @@ public class SagaOrchestrator {
     }
 
     private void compensateState(String sagaId, String reason, Predicate<SagaState> eligible, SagaEvent failedEvent) {
-        if (!sagaStateRepository.tryLock(sagaId)) {
+        String lockToken = sagaStateRepository.tryLock(sagaId).orElse(null);
+        if (lockToken == null) {
             log.warn("Saga state {} is already being compensated", sagaId);
             return;
         }
@@ -363,7 +365,7 @@ public class SagaOrchestrator {
             sagaStateRepository.save(state);
             dispatchCompensation(state);
         } finally {
-            sagaStateRepository.unlock(sagaId);
+            sagaStateRepository.unlock(sagaId, lockToken);
         }
     }
 
