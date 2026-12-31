@@ -216,7 +216,7 @@ public class SagaOrchestrator {
             boolean nonCompensatable = "FAILED".equals(event.getStatus())
                     && "NON_COMPENSATABLE".equals(event.getErrorCode());
             if (state == null || !SagaState.STATUS_COMPENSATING.equals(state.getStatus())
-                    || (!rollbackDone && !nonCompensatable)
+                    || (!rollbackDone && !"FAILED".equals(event.getStatus()))
                     || !Objects.equals(state.getCurrentStep(), event.getStepName())) {
                 log.warn("Ignoring stale or unexpected compensation event - sagaId={}, expectedStep={}, actualStep={}, status={}",
                         observed.getSagaId(), state == null ? null : state.getCurrentStep(),
