@@ -230,7 +230,27 @@ public class SagaOrchestrator {
                         state.getSagaId(), event.getStepName());
                 return;
             }
+            if ("FAILED".equals(event.getStatus()) && !nonCompensatable) {
+                String error = "Compensation failed at step " + event.getStepName()
+                        + (event.getErrorCode() == null ? "" : " (" + event.getErrorCode() + ")");
+                state.setLastCompensationError(error);
+                if (state.getCompensationAttempts() >= maxCompensationAttempts) {
+                    state.setStatus(SagaState.STATUS_FAILED);
+                    state.setFailureReason((state.getFailureReason() == null ? "" : state.getFailureReason() + "; ")
+                            + error + "; compensation attempts exhausted");
+                    sagaStateRepository.save(state);
+                    log.error("Saga compensation attempts exhausted - sagaId={}, step={}, attempts={}",
+                            state.getSagaId(), event.getStepName(), state.getCompensationAttempts());
+                } else {
+                    sagaStateRepository.save(state);
+                    log.warn("Saga compensation failed and will be retried - sagaId={}, step={}, attempt={}/{}",
+                            state.getSagaId(), event.getStepName(), state.getCompensationAttempts(), maxCompensationAttempts);
+                }
+                return;
+            }
             pending.remove(0);
+            state.setCompensationAttempts(0);
+            state.setLastCompensationError(null);
             if (nonCompensatable) {
                 String warning = "Non-compensatable side effect at step " + event.getStepName();
                 state.setFailureReason(state.getFailureReason() == null
@@ -247,6 +267,8 @@ public class SagaOrchestrator {
                 return;
             }
             state.setCurrentStep(pending.get(0));
+            state.setCompensationAttempts(0);
+            state.setLastCompensationError(null);
             sagaStateRepository.save(state);
             dispatchCompensation(state);
         } finally {
@@ -269,6 +291,16 @@ public class SagaOrchestrator {
                     .orElseThrow(() -> new IllegalStateException("No compensation handler for step " + step));
             state.setCurrentStep(step);
             if (handler.requiresRollbackAcknowledgement()) {
+                if (state.getCompensationAttempts() >= maxCompensationAttempts) {
+                    state.setStatus(SagaState.STATUS_FAILED);
+                    state.setFailureReason((state.getFailureReason() == null ? "" : state.getFailureReason() + "; ")
+                            + "Compensation attempts exhausted at step " + step);
+                    sagaStateRepository.save(state);
+                    log.error("Saga compensation attempts exhausted before dispatch - sagaId={}, step={}, attempts={}",
+                            state.getSagaId(), step, state.getCompensationAttempts());
+                    return;
+                }
+                state.setCompensationAttempts(state.getCompensationAttempts() + 1);
                 sagaStateRepository.save(state);
                 handler.processRollback(new SagaEvent(
                         state.getSagaId(), step, "ROLLBACK", state.getPayload()));
