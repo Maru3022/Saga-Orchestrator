@@ -49,6 +49,7 @@ public class SagaResponseListener {
                     mapStatus(response.getStatus()),
                     data
             );
+            sagaEvent.setErrorCode(response.getErrorCode());
 
             sagaOrchestrator.handleEvent(sagaEvent);
             ack.acknowledge();
