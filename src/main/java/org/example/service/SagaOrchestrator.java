@@ -165,9 +165,19 @@ public class SagaOrchestrator {
             }
             findNextHandler(sagaEvent.getStepName())
                     .ifPresentOrElse(handler -> {
-                        handler.processForward(sagaEvent);
+                        Map<String, Object> nextPayload = new HashMap<>();
+                        if (state.getPayload() != null) {
+                            nextPayload.putAll(state.getPayload());
+                        }
+                        if (sagaEvent.getData() != null) {
+                            nextPayload.putAll(sagaEvent.getData());
+                        }
+                        state.setPayload(nextPayload);
                         state.setCurrentStep(handler.getStepName());
                         sagaStateRepository.save(state);
+
+                        handler.processForward(new SagaEvent(
+                                state.getSagaId(), handler.getStepName(), "START", nextPayload));
                     }, () -> {
                         state.setStatus(SagaState.STATUS_COMPLETED);
                         sagaStateRepository.save(state);
