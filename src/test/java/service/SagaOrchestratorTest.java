@@ -145,6 +145,25 @@ class SagaOrchestratorTest {
     }
 
     @Test
+    void nonCompensatableNotificationSideEffectDoesNotBlockRemainingSagaCompensation() {
+        SagaState state = new SagaState("saga-type", Map.of());
+        state.setSagaId("saga-notification");
+        state.setCurrentStep("NOTIFICATION");
+        state.setStatus(SagaState.STATUS_COMPENSATING);
+        state.setCompensationPending(List.of("NOTIFICATION"));
+        when(repository.findById("saga-notification")).thenReturn(Optional.of(state));
+        when(repository.tryLock("saga-notification")).thenReturn(true);
+
+        SagaEvent response = new SagaEvent("saga-notification", "NOTIFICATION", "FAILED", Map.of());
+        response.setErrorCode("NON_COMPENSATABLE");
+        orchestrator.handleEvent(response);
+
+        org.junit.jupiter.api.Assertions.assertEquals(SagaState.STATUS_FAILED, state.getStatus());
+        org.junit.jupiter.api.Assertions.assertTrue(state.getCompensationPending().isEmpty());
+        org.junit.jupiter.api.Assertions.assertTrue(state.getFailureReason().contains("Non-compensatable"));
+    }
+
+    @Test
     void redisTimeoutCompensatesInReverseOrderAndWaitsForAcknowledgements() {
         SagaState state = new SagaState("saga-type", Map.of());
         state.setSagaId("saga-2");
