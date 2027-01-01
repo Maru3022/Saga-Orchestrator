@@ -7,7 +7,7 @@
 [FitFlow overview](https://github.com/Maru3022/project-hub) · [GitHub Actions](https://github.com/Maru3022/Saga-Orchestrator/actions)
 
 ![Java 17](https://img.shields.io/badge/Java-17-orange?logo=openjdk)
-![Spring Boot](https://img.shields.io/badge/Spring%20Boot-3.2.5-6DB33F?logo=springboot)
+![Spring Boot](https://img.shields.io/badge/Spring%20Boot-4.1.4-6DB33F?logo=springboot)
 ![Kafka](https://img.shields.io/badge/Kafka-event%20driven-231F20?logo=apachekafka)
 ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-persisted%20state-4169E1?logo=postgresql)
 ![Redis](https://img.shields.io/badge/Redis-runtime%20state-DC382D?logo=redis)
