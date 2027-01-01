@@ -1,13 +1,13 @@
 package org.example.service;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.example.config.SagaTopicsProperties;
 import org.example.model.*;
 import org.example.repository.SagaInstanceRepository;
 import org.example.repository.SagaStateRepository;
 import org.example.service.handlers.StepHandler;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.stereotype.Service;
@@ -36,7 +36,6 @@ import java.util.function.Predicate;
 
 @Slf4j
 @Service
-@RequiredArgsConstructor
 public class SagaOrchestrator {
 
     public static final String SAGA_TYPE = "CREATE_PROGRAM";
@@ -65,6 +64,23 @@ public class SagaOrchestrator {
     private final List<StepHandler> stepHandlers;
     private final SagaTopicsProperties topics;
     private final PlatformTransactionManager transactionManager;
+
+    public SagaOrchestrator(
+            SagaInstanceRepository sagaInstanceRepository,
+            SagaStateRepository sagaStateRepository,
+            KafkaTemplate<String, String> kafkaTemplate,
+            ObjectMapper objectMapper,
+            @Qualifier("sagaStepHandlers") List<StepHandler> stepHandlers,
+            SagaTopicsProperties topics,
+            PlatformTransactionManager transactionManager) {
+        this.sagaInstanceRepository = sagaInstanceRepository;
+        this.sagaStateRepository = sagaStateRepository;
+        this.kafkaTemplate = kafkaTemplate;
+        this.objectMapper = objectMapper;
+        this.stepHandlers = stepHandlers;
+        this.topics = topics;
+        this.transactionManager = transactionManager;
+    }
 
     @Value("${saga.timeout-ms:120000}")
     private long stepTimeoutMs = 120000;
