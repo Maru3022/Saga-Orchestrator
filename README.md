@@ -114,7 +114,7 @@ sequenceDiagram
 
 ## 🧰 Технологический стек
 
-Java 17 · Spring Boot 3.2.5 · Spring Cloud 2023.0.2 · Spring Kafka · PostgreSQL · Flyway · Redis · Netflix Eureka Client · Spring Boot Actuator · JUnit 5 · Docker · Kubernetes · GitHub Actions.
+Java 17 · Spring Boot 4.1.4 · Spring Cloud 2025.1.6 · Spring Kafka · PostgreSQL · Flyway · Redis · Netflix Eureka Client · Spring Boot Actuator · JUnit 5 · Docker · Kubernetes · GitHub Actions.
 
 ## ⚡ Локальный запуск
 
@@ -169,3 +169,14 @@ mvn spring-boot:run
 ---
 
 <p align="center"><sub>Saga Orchestrator · command → execute → respond → compensate</sub></p>
+
+
+## Текущая конфигурация сборки
+
+| Параметр | Версия в текущем `main` |
+|---|---|
+| Java | 17 |
+| Spring Boot | 4.1.4 |
+| Spring Cloud | 2025.1.6 |
+
+Источник истины для этих значений — `pom.xml` текущей ветки. Интеграционный runtime FitFlow может закреплять отдельный проверенный commit сервиса в `fitflow-local/runtime-manifest.json`; такой pin не меняет версию default branch этого репозитория.
