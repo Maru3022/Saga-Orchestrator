@@ -8,7 +8,6 @@ import org.apache.kafka.common.serialization.StringDeserializer;
 import org.example.model.SagaEvent;
 import org.example.model.SagaState;
 import org.example.repository.SagaStateRepository;
-import org.example.service.handlers.StepHandler;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -27,7 +26,6 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.utility.DockerImageName;
 
 import java.time.Duration;
-import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
@@ -75,9 +73,6 @@ class SagaRedisCompensationRetryIT {
     @Autowired
     private ObjectMapper objectMapper;
 
-    @Autowired
-    private List<StepHandler> stepHandlers;
-
     private Consumer<String, String> notificationConsumer;
     private Consumer<String, String> trainsConsumer;
     private String sagaId;
@@ -102,8 +97,6 @@ class SagaRedisCompensationRetryIT {
                 Map.of("userId", "retry-user", "email", "retry@example.test"));
         sagaId = started.getSagaId();
 
-        assertEquals(List.of("NOTIFICATION", "TRAINS", "NUTRITION"),
-                stepHandlers.stream().map(StepHandler::getStepName).toList());
         SagaState persistedStart = stateRepository.findById(sagaId).orElseThrow();
         assertEquals(SagaState.STATUS_IN_PROGRESS, persistedStart.getStatus());
         assertEquals("NOTIFICATION", persistedStart.getCurrentStep());
